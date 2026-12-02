@@ -1,12 +1,13 @@
 # Status: where the kit is
 
 > **Owns:** every volatile fact (counts, dates, last merge, open bugs, what's next). Other docs link here.
-> _Last updated: 2026-11-26._
+> _Last updated: 2026-12-02._
 
 ## ▶ Resume here (current focus)
 
 _A new session can start from this line, no handover needed._
 
+- **2026-12-02 (config + research):** Replaced RealVNC Viewer (Id 21 → `Removed`) with **TigerVNC** (Id 64, `TigerVNC.TigerVNC`, on), added **NoMachine** (Id 65, `NoMachine.NoMachine`, off) in Remote access, renamed Id 56 to **Hermes CLI** (next free Id = 66). Saved deep CLI update research in `docs/research/cli-tool-updates-2026-12-02.md` (native `<tool> update` confirmed right for `claude`/`agy`/`hermes`, package managers for the rest; top follow-up fixes: `NoAdmin` on `agy`/`hermes`/`kilocode`, `hermes update --yes` + timeouts, result/SAC hardening).
 - **Next (agreed order, 2026-11-27):** 1. Daniel runs `install-online.cmd` on the main PC (Start menu + Desktop icon)
   and a real Update everything. 2. Fix Open item 2 (self-update unzip fails under an inherited pwsh `PSModulePath`:
   use `[IO.Compression.ZipFile]` instead of `Expand-Archive`); more urgent now that updates are automatic. 3. Tailnet
@@ -107,14 +108,14 @@ _A new session can start from this line, no handover needed._
 | Config home | `config/catalog.json`, `config/settings.json`, `config/winget-id-overrides.json`, `config/terminal.json` on GitHub `main`, edited by hand |
 | Delivery | GitHub `main` only: PCs self-update at start; new PCs use `install-online.cmd`. OneDrive publish removed (v2.8.5); old copies in `OneDrive\[98] Shortcuts` are left in place and still update themselves |
 | Last merge to `main` | 2026-11-27: PR #11 (kit v2.8.7, ed3d0a6, Update everything covers the package managers). Before that: PR #10 (kit v2.8.6, Tailnet setup); PR #9 (kit v2.8.5, 551c11b, no more OneDrive publish); PR #8 (kit v2.8.3, 6190c65) was the last OneDrive publish (4 files) |
-| Apps in `config/catalog.json` | 60 total: 33 in the recommended set, 22 DEV (off), 3 POST (off), Tailnet setup (off); 3 removed (Perplexity 8, Samsung Quick Share 33, Python 3.13 41). NoAdmin: 6 (OneDrive, VS Code, GitHub Desktop, Cursor, Claude Code CLI, Antigravity IDE). SelfUpdates: 8 (Office, Chrome, OneDrive, Dropbox, Acrobat Reader, Teams, WhatsApp, AnyDesk). Unsigned: 1 (Hermes) |
-| By method | 45 winget, 2 Store, 6 script, 2 direct, 1 npm, 4 builtin. AI-flagged (Update AI tools): 9 (Claude Desktop, Claude Code CLI, KiloCode CLI, Cursor, Codex CLI, Antigravity IDE, Antigravity, Antigravity CLI, Hermes Agent) |
-| Next free app Id | 64 (above every Id in Packages, Removed, RetiredIds; use it when adding an app to `config/catalog.json` by hand) |
+| Apps in `config/catalog.json` | 61 total: 33 in the recommended set, 22 DEV (off), 3 POST (off), Obsidian (off), NoMachine (off), Tailnet setup (off); 4 removed (Perplexity 8, RealVNC Viewer 21, Samsung Quick Share 33, Python 3.13 41). NoAdmin: 6 (OneDrive, VS Code, GitHub Desktop, Cursor, Claude Code CLI, Antigravity IDE). SelfUpdates: 8 (Office, Chrome, OneDrive, Dropbox, Acrobat Reader, Teams, WhatsApp, AnyDesk). Unsigned: 1 (Hermes CLI) |
+| By method | 47 winget, 1 Store, 6 script, 2 direct, 1 npm, 4 builtin. AI-flagged (Update AI tools): 9 (Claude Desktop, Claude Code CLI, KiloCode CLI, Cursor, Codex CLI, Antigravity IDE, Antigravity, Antigravity CLI, Hermes CLI) |
+| Next free app Id | 66 (above every Id in Packages, Removed, RetiredIds; use it when adding an app to `config/catalog.json` by hand) |
 | Kit version | 2.8.7 (`$script:KitVersion` in src/core.psm1) |
 | Shared settings | `removeShortcuts` true, `dryRunByDefault` false, `elevateAtStart` true; `autoInstallEssentials` true (was `autoInstallPwsh`, still read) |
 | Modern menu needs | PowerShell 7.4+, PwshSpectreConsole ≥ 2.3 (tested with 2.6.3 on pwsh 7.7.0); no GitHub CLI or sign-in |
 | Startup (this PC) | ~750 ms launch → banner → quit, plus the config fetch (5 small files). The essentials checks add ~0.3 s when everything is already set up (core import ~55 ms, Terminal settings compare ~260 ms in 5.1) |
-| Screen heights (120 × 30) | main 17, start 14, app picker 29, review ≤ 29, results ≤ 25 (26 with the Retry row), Update 11, Update everything review ≤ 28, AI 26 (9 tools; pick 18), tweaks ≤ 24, settings 25 (27 with local fixes), classic 29 incl. the prompt line (1 row spare: one more row of apps in a group needs a layout change) |
+| Screen heights (120 × 30) | main 17, start 14, app picker 29, review ≤ 29, results ≤ 25 (26 with the Retry row), Update 11, Update everything review ≤ 28, AI 26 (9 tools; pick 18), tweaks ≤ 24, settings 25 (27 with local fixes), classic 30 incl. the prompt line (0 rows spare: any more rows of apps in a group needs a layout change) |
 | Run logs | `%LOCALAPPDATA%\my-win-kit\logs\run-*.log` (newest 30 kept); config cache and this PC's learned heals (`local-overrides.json`) in `...\cache`, downloaded kit copies in `...\app`, per-PC preferences in `...\local-settings.json`, the loader's "failed today, retry tomorrow" notes (Terminal, Claude Code, font) in `...\loader.json`. Terminal settings backups: `settings.json.bak-my-win-kit-<date>` next to Terminal's `settings.json` |
 | Latest direct versions seen | Antigravity IDE 2.8.0, Antigravity 2.35.1 (2026-11-25, from antigravity.google/download); Nerd Fonts v3.5.1 (`CascadiaCode.zip`, 56.6 MB, 2026-11-26) |
 | CI | lint.yml: ps51 job (parse, test-core, smoke-loader, test-config) + pwsh job (lint, test-core -Online, test-config, smoke-tui) |
@@ -156,8 +157,7 @@ _A new session can start from this line, no handover needed._
    Terminal profile.
 6. **Report items not done in v2.8 (Daniel's call):** Bitwarden `InstallerType` nullsoft + `Scope` user (winget
    picks the APPX), Affinity rename ("Affinity", Canva account), PostgreSQL password note in Desc, Zoom per-user
-   package for new PCs, RealVNC `SelfUpdates` (left off: its Store copy is an MSI, and the Store does not update
-   those), MAS DoH fallback, the Chris Titus profile exit-0 check, `Microsoft.WinGet.Client` instead of CLI parsing.
+   package for new PCs, MAS DoH fallback, the Chris Titus profile exit-0 check, `Microsoft.WinGet.Client` instead of CLI parsing.
 
 ## What's next
 

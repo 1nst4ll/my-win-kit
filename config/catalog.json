@@ -39,7 +39,8 @@
     { "Id": 19, "Name": "Signal", "Group": "COMM", "On": true, "Method": "winget", "Ref": "OpenWhisperSystems.Signal", "Desc": "Private messenger" },
     { "Id": 52, "Name": "Telegram", "Group": "COMM", "On": true, "Method": "winget", "Ref": "Telegram.TelegramDesktop", "Desc": "Messenger" },
     { "Id": 20, "Name": "AnyDesk", "Group": "REMO", "On": true, "Method": "winget", "Ref": "AnyDesk.AnyDesk", "Desc": "Remote desktop (updates itself)", "SelfUpdates": true },
-    { "Id": 21, "Name": "RealVNC Viewer", "Group": "REMO", "On": true, "Method": "msstore", "Ref": "XP99DVCPGKTXNJ", "Desc": "VNC viewer (Microsoft Store)" },
+    { "Id": 64, "Name": "TigerVNC", "Group": "REMO", "On": true, "Method": "winget", "Ref": "TigerVNC.TigerVNC", "Desc": "VNC viewer" },
+    { "Id": 65, "Name": "NoMachine", "Group": "REMO", "On": false, "Method": "winget", "Ref": "NoMachine.NoMachine", "Desc": "Remote desktop client and server" },
     { "Id": 50, "Name": "Tailscale", "Group": "REMO", "On": true, "Method": "winget", "Ref": "Tailscale.Tailscale", "Desc": "Private mesh VPN" },
     { "Id": 63, "Name": "Tailnet setup", "Group": "REMO", "On": false, "Method": "builtin", "Ref": "tailnet", "Desc": "Joins the tailnet: Tailscale signed in + unattended, SSH (keys) and RDP from the tailnet only (asks for admin)", "Interactive": true, "Detect": "tailnet" },
     { "Id": 22, "Name": "Bitwarden", "Group": "SECU", "On": true, "Method": "winget", "Ref": "Bitwarden.Bitwarden", "Desc": "Password manager" },
@@ -73,7 +74,7 @@
     { "Id": 55, "Name": "Antigravity IDE", "Group": "DEV", "On": false, "Method": "direct", "Ref": "antigravity-ide", "Desc": "Google Antigravity IDE (official download, always latest)", "AI": true, "Uninstall": "^Antigravity IDE", "Fallback": "Google.AntigravityIDE", "NoAdmin": true },
     { "Id": 58, "Name": "Antigravity", "Group": "DEV", "On": false, "Method": "direct", "Ref": "antigravity-hub", "Desc": "Google Antigravity agent app (official download, always latest)", "AI": true, "Uninstall": "^Antigravity [0-9]", "Fallback": "Google.Antigravity" },
     { "Id": 57, "Name": "Antigravity CLI", "Group": "DEV", "On": false, "Method": "script", "Ref": "https://antigravity.google/cli/install.ps1", "Desc": "Google agy CLI (official installer, always latest)", "AI": true, "Exe": "%LOCALAPPDATA%\\agy\\bin\\agy.exe", "Version": "agy --version", "Update": "agy update" },
-    { "Id": 56, "Name": "Hermes Agent", "Group": "DEV", "On": false, "Method": "script", "Ref": "https://hermes-agent.nousresearch.com/install.ps1", "Desc": "Nous Research agent (official installer; fetches its own Git if missing)", "AI": true, "Unsigned": true, "Exe": "%LOCALAPPDATA%\\hermes\\hermes-agent", "Version": "hermes --version", "Update": "hermes update", "Detect": "hermes" },
+    { "Id": 56, "Name": "Hermes CLI", "Group": "DEV", "On": false, "Method": "script", "Ref": "https://hermes-agent.nousresearch.com/install.ps1", "Desc": "Nous Research agent (official installer; fetches its own Git if missing)", "AI": true, "Unsigned": true, "Exe": "%LOCALAPPDATA%\\hermes\\hermes-agent", "Version": "hermes --version", "Update": "hermes update", "Detect": "hermes" },
     { "Id": 61, "Name": "WSL + Ubuntu", "Group": "DEV", "On": false, "Method": "builtin", "Ref": "wsl-ubuntu", "Desc": "Latest WSL and the newest Ubuntu LTS (asks for admin; may need a restart)", "Interactive": true, "Detect": "wsl-ubuntu" },
     { "Id": 48, "Name": "MS Activation (MAS)", "Group": "POST", "On": false, "Method": "script", "Ref": "https://get.activated.win", "Desc": "Opens the MAS menu", "Interactive": true },
     { "Id": 49, "Name": "Chris Titus WinUtil", "Group": "POST", "On": false, "Method": "script", "Ref": "https://christitus.com/win", "Desc": "Opens the WinUtil window", "Interactive": true },
@@ -81,6 +82,7 @@
   ],
   "Removed": [
     { "Id": 8, "Name": "Perplexity", "Group": "BROW", "On": true, "Method": "msstore", "Ref": "XP8JNQFBQH6PVF", "Desc": "AI answer engine (Microsoft Store)" },
+    { "Id": 21, "Name": "RealVNC Viewer", "Group": "REMO", "On": true, "Method": "msstore", "Ref": "XP99DVCPGKTXNJ", "Desc": "VNC viewer (Microsoft Store)" },
     { "Id": 33, "Name": "Samsung Quick Share", "Group": "OTHR", "On": true, "Method": "msstore", "Ref": "9PCTGDFXVZLJ", "Desc": "Samsung Quick Share (Microsoft Store)" },
     { "Id": 41, "Name": "Python 3.13", "Group": "DEV", "On": false, "Method": "winget", "Ref": "Python.Python.3.13", "Desc": "Python runtime" }
   ],

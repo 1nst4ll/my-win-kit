@@ -2,6 +2,14 @@
 
 > Append-only. New entries on top. Don't edit old ones except to fix an error.
 
+## 2026-12-02: catalogue update (TigerVNC, NoMachine, Hermes CLI)
+
+- Replaced **RealVNC Viewer** (Id 21, moved to `Removed`) with **TigerVNC** (Id 64, `TigerVNC.TigerVNC`, Remote access, on).
+- Added **NoMachine** (Id 65, `NoMachine.NoMachine`, full client + server, Remote access, off).
+- Renamed **Hermes Agent** (Id 56, Dev tools, off, AI-flagged) to **Hermes CLI**; keeps the official one-line PowerShell installer (`https://hermes-agent.nousresearch.com/install.ps1`).
+- Added CLI update research report (`docs/research/cli-tool-updates-2026-12-02.md`): native `<tool> update` vs. installer script vs. package managers.
+- Config-only change (no `KitVersion` bump needed; PCs pick up `config/catalog.json` from GitHub `main` at next start). Next free app Id is 66.
+
 ## 2026-11-26: v2.8.7 (branch `update-all-managers`): Update everything covers the package managers
 
 - Daniel: "can you include update all from windows store that is installed as well as pip npx and other

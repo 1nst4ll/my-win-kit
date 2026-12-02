@@ -548,6 +548,12 @@ $selfIds = @($cat | Where-Object SelfUpdates | ForEach-Object Id | Sort-Object)
 Check (($selfIds -join ',') -eq '5,7,10,11,13,16,18,20') "SelfUpdates = Office, Chrome, OneDrive, Dropbox, Acrobat Reader, Teams, WhatsApp, AnyDesk ($($selfIds -join ','))"
 Check ($byId[5].HashNote -like '*setup.exe*') 'Office (5): a friendly hash-mismatch note'
 
+Write-Host 'catalogue changes 2026-12-02:'
+Check (-not $byId.ContainsKey(21) -and $removedNow -contains 21) 'RealVNC Viewer (21) moved to Removed'
+Check ($byId[64].Name -eq 'TigerVNC' -and $byId[64].Method -eq 'winget' -and $byId[64].Ref -eq 'TigerVNC.TigerVNC' -and $byId[64].Group -eq 'REMO' -and $byId[64].Default) 'TigerVNC (64): winget TigerVNC.TigerVNC, REMO, on'
+Check ($byId[65].Name -eq 'NoMachine' -and $byId[65].Method -eq 'winget' -and $byId[65].Ref -eq 'NoMachine.NoMachine' -and $byId[65].Group -eq 'REMO' -and -not $byId[65].Default) 'NoMachine (65): winget NoMachine.NoMachine, REMO, off'
+Check ($byId[56].Name -eq 'Hermes CLI' -and $byId[56].Method -eq 'script' -and $byId[56].Ref -eq 'https://hermes-agent.nousresearch.com/install.ps1' -and $byId[56].Group -eq 'DEV' -and -not $byId[56].Default -and $byId[56].AI) 'Hermes CLI (56): renamed, one-line script installer, DEV, off, AI-flagged'
+
 Write-Host 'winget outcome buckets (Get-KitWingetOutcome on sample exit codes, no winget run):'
 $buckets = [ordered]@{ '8A15002B' = 'current'; '8A15004F' = 'current'; '8A150061' = 'current'; '8A15010E' = 'current'; '80073D06' = 'current'
     '8A150109' = 'restart'; '8A15010B' = 'restart'; '8A150101' = 'busy'; '8A150103' = 'busy'; '8A150111' = 'busy'

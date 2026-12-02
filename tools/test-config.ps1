@@ -97,7 +97,8 @@ try {
     $cj = ConvertFrom-KitJsonText ([IO.File]::ReadAllText((Join-Path $repo 'config\catalog.json')))
     $allIds = @(@($cj['Packages']) + @($cj['Removed']) | Where-Object { $_ } | ForEach-Object { [int]$_['Id'] })
     Check ($allIds -contains 62 -and @($cj['Removed'] | Where-Object { $_['Id'] -eq 41 }).Count -eq 1) 'catalog: Python 3.14 took Id 62 (Python 3.13, Id 41, in Removed)'
-    Check ($allIds -contains 63 -and @($cj['Packages'] | Where-Object { $_['Id'] -eq 63 -and $_['Ref'] -eq 'tailnet' }).Count -eq 1 -and ($allIds | Measure-Object -Maximum).Maximum -eq 63) 'catalog: the Tailnet setup took Id 63; the next free Id is 64'
+    Check ($allIds -contains 63 -and @($cj['Packages'] | Where-Object { $_['Id'] -eq 63 -and $_['Ref'] -eq 'tailnet' }).Count -eq 1) 'catalog: the Tailnet setup took Id 63'
+    Check (@($cj['Removed'] | Where-Object { $_['Id'] -eq 21 }).Count -eq 1 -and @($cj['Packages'] | Where-Object { $_['Id'] -eq 64 -and $_['Ref'] -eq 'TigerVNC.TigerVNC' }).Count -eq 1 -and @($cj['Packages'] | Where-Object { $_['Id'] -eq 65 -and $_['Ref'] -eq 'NoMachine.NoMachine' }).Count -eq 1 -and ($allIds | Measure-Object -Maximum).Maximum -eq 65) 'catalog: TigerVNC (64) replaced RealVNC (21, in Removed), NoMachine took Id 65; the next free Id is 66'
     Check (Test-Path (Join-Path $state 'cache\terminal.json')) 'read: terminal.json fetched and cached like the other config files'
 
     # ---------------------------------------------------------------- config/tailnet.json (public repo: public keys only; never wide open)
