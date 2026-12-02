@@ -69,7 +69,7 @@ $scenarios = @(
     # other apps this machine has, so jumping there keeps the check the same on every PC and CI runner
     @{ Name = 'update everything: package-manager rows (sample) in the review; pick screen: End shows PACKAGE MANAGERS + PIP PACKAGES; esc back -> q'
        Keys = 'DownArrow,Enter,Enter,DownArrow,Enter,End,Escape,Escape,Escape,text:q'
-       Expect = @('12 packages', '1 pip package', 'pip left out', '+ 12 packages)', 'Choose which to update', 'PACKAGE MANAGERS', 'PIP PACKAGES', 'requests (Python 3.13)', 'see you next time') }
+       Expect = @('12 packages', '1 pip left out', '+ 12 packages)', 'Choose which to update', 'PACKAGE MANAGERS', 'PIP PACKAGES', 'requests (Python 3.13)', 'see you next time') }
     @{ Name = 'settings: admin-at-start toggle (this PC), esc back'
        Keys = 'DownArrow,DownArrow,DownArrow,Enter,DownArrow,Enter,Escape,text:q'
        Expect = @('Ask for administrator rights once at start:', '(this PC, from the next start)', 'see you next time') }

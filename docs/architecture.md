@@ -162,7 +162,8 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
   for all winget/Store IDs, one `npm ls -g --depth=0 --json` when the catalogue has npm packages and npm exists,
   plus per-package checks: `Detect` (built-in checks: `dev-folder` = the folder exists, `ctt-profile` = PowerShell
   7's profile in Documents names Chris Titus Tech, `wsl-ubuntu` = an `Ubuntu*` distro registered under
-  `HKCU\...\Lxss`, read from the registry so WSL is never started, `hermes` = the version in
+  `HKCU\...\Lxss`, read from the registry so WSL is never started, `claude` = `Test-KitClaudeCode`
+  (`%USERPROFILE%\.local\bin\claude.exe` or `claude.exe` on PATH, so WinGet installs are detected too), `hermes` = the version in
   `%LOCALAPPDATA%\hermes\hermes-agent\venv\Lib\site-packages\hermes_agent-*.dist-info`, because `hermes --version` runs
   a `git fetch` that can hang for minutes; `Get-KitToolVersion` also prefers `Detect`), `Appx` name (MSIX apps such as Claude Desktop),
   `Uninstall` DisplayName regex (direct installers), `Exe` path + `Version` command (script installs such as
@@ -183,8 +184,10 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
     `%LOCALAPPDATA%\Programs` or a Windows folder) and lists running programs inside it (`Get-KitBlockingProcesses`,
     the kit's own process tree excluded). Any → **blocked** "in use by bash.exe, ssh.exe - close it, then Retry";
     nothing is ever killed.
-  - **winget / msstore:** `winget install --id <id> --exact --silent --source winget|msstore` (the source is always
-    named, so a winget item never matches msstore; `Get-KitWingetInstallArgs`). The catalogue's `InstallerType` /
+  - **winget / msstore:** `winget install` (fresh) or `winget upgrade` (already installed, falling back once to
+    `winget install` if winget reports "No installed package found" for an ARP/Appx-detected app) with
+    `--id <id> --exact --silent --source winget|msstore` (the source is always named, so a winget item never matches
+    msstore; `Get-KitWingetInstallArgs`). The catalogue's `InstallerType` /
     `Scope` become `--installer-type` / `--scope` on a **fresh install only**: an upgrade keeps the installed type and
     scope. Never `--force`, `--ignore-security-hash` (elevated winget refuses it anyway), `--include-unknown` or
     `--all`. **`Get-KitWingetOutcome` buckets** (codes from winget's returnCodes.md; `$script:WgBucketCodes`):
@@ -212,14 +215,18 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
     mismatch, nothing installed) → two previous versions, unless the newest two versions download from the same
     URL (`Test-KitSharedInstallerUrl`, `winget show --version`: Chrome, Office), then the Store channel. Heals are
     saved on this PC only (`cache\local-overrides.json`).
-  - **script:** the vendor's official `irm <url> | iex`, always in a **child** `powershell.exe`, so a vendor
-    `exit`/`throw` can't close the menu. A failure whose output names Windows Application Control while **Smart App
-    Control** is on (`Test-KitSmartAppControl`: `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`
-    `VerifiedAndReputablePolicyState` = 1, Enforce; 0 off, 2 evaluation) is **blocked** "blocked by Smart App
-    Control", not failed; an `Unsigned` tool (Hermes) is not even started there, so Update AI tools skips it with that
-    note. When the tool is already installed and has an `Update` command
-    (`claude update`, `agy update`, `hermes update`), that runs instead. `Interactive` scripts (MAS, WinUtil)
-    share the console. `Shell: pwsh` runs the child in PowerShell 7 instead (the Chris Titus profile installs
+  - **script:** the vendor's official `irm <url> | iex` (or `& ([scriptblock]::Create((irm <url>))) <ScriptArgs>`
+    when the catalogue sets `ScriptArgs`, e.g. `-NonInteractive` for Hermes), always in a **child** `powershell.exe`
+    so a vendor `exit`/`throw` can't close the menu, with `$global:LASTEXITCODE` propagated so `return`-guarded
+    script failures do not exit 0, and a 600 s timeout (`$script:CliTimeoutSec`). A failure whose full captured
+    output names Windows Application Control while **Smart App Control** is on (`Test-KitSmartAppControl`:
+    `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy` `VerifiedAndReputablePolicyState` = 1, Enforce; 0 off, 2
+    evaluation) is **blocked** "blocked by Smart App Control", not failed; an `Unsigned` tool (Hermes) is not even
+    started there, so Update AI tools skips it with that note. When the tool is already installed and has an
+    `Update` command (`claude update`, `agy update`, `hermes update --yes`), that runs instead (also with the 600 s
+    timeout). After exit 0 on non-interactive tools, `Test-KitPackagePresent` verifies `Detect`/`Exe` still exists
+    (missing → `failed`), and an unreadable post-update version reports `done` instead of falsely `updated`.
+    `Interactive` scripts (MAS, WinUtil) share the console. `Shell: pwsh` runs the child in PowerShell 7 instead (the Chris Titus profile installs
     into the running shell's profile). `Elevated` without admin rights opens the child in **its own administrator
     window** (`Start-Process -Verb RunAs`, `-EncodedCommand`, so no quoting issues), which waits for Enter so its
     output can be read; a declined UAC prompt is reported as "administrator prompt declined" (exit 1223). Already
@@ -229,7 +236,9 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
     is already ≥ that, it reports up to date and downloads nothing. Otherwise (after the in-use check) it downloads to `%TEMP%`, requires
     a **valid Authenticode signature from the catalogue's signer** (Google LLC), runs it silently and waits for
     that process only. If the page no longer matches, it falls back to the `Fallback` winget ID for that run.
-  - **npm:** `npm install -g` (needs Node; also the update path, it fetches the latest).
+  - **npm:** `npm install -g <pkg>@latest` (needs Node; 600 s timeout; checks Smart App Control and extracts
+    `Get-KitFailLine` on failure; compares before/after `Get-KitNpmGlobals` version to report `current`, `updated`,
+    or `done` when unreadable).
   - **builtin:**
     - `enable-rdp`: registry + NLA + the firewall group by its resource string (`Enable-NetFirewallRule -Group
       '@FirewallAPI.dll,-28752'`, the same on every Windows language; the display name "Remote Desktop" is localized),
@@ -260,7 +269,8 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
   version and update, npm, the non-interactive `irm | iex` child, the RDP helper) runs through it, never through
   `& exe`. It starts the program with `ProcessStartInfo` (`CreateNoWindow`, stdin/stdout/stderr redirected, both
   streams read at once, UTF-8), so the child gets its own hidden console and returns `Ec`, `Out`, `Err` and
-  `Started`. `-TimeoutSec` (0 = no limit, used for installs and updates) caps scans and read-only probes:
+  `Started`. `-TimeoutSec` (0 = no limit, used for winget/direct installers) caps CLI updaters/scripts/npm (600 s,
+  `$script:CliTimeoutSec`) and scans/read-only probes:
   version commands 20 s, `winget export` 180 s, other read-only winget queries and `winget source update` 120 s,
   `npm ls -g` 60 s, `npm view` 30 s, `wsl --list --online` 30 s, `tailscale ip` 10 s, the package-manager
   listings as in [Package managers](#package-managers). `Start-KitProcess` / `Wait-KitProcess` are its two halves,
@@ -291,8 +301,11 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
   with that user's filtered token, the same one Explorer has, so it runs at medium integrity in the user's own
   profile. The action is `conhost.exe --headless powershell.exe -EncodedCommand <script>` (no window, also with
   Windows Terminal as the default terminal); the script (`Get-KitDeElevatedCommand`) runs the program, writes its
-  output and exit code to `%TEMP%\my-win-kit\deelevated-<id>.out|.ec`, and the kit polls for them (2 h limit),
-  then deletes the task. `runas /trustlevel` is not used: it gives a restricted token, not a normal one. Separately, any
+  output and exit code to `%TEMP%\my-win-kit\deelevated-<id>.out|.ec`, and the kit polls for them (1 h default
+  limit, or the caller's `-TimeoutSec` such as 600 s for CLI updaters; the task's `ExecutionTimeLimit` tracks
+  `TimeoutSec + 60 s`), then deletes the task. When de-elevation cannot start (headless / SSH session with no
+  Explorer, or same-account Task Scheduler failure), `Invoke-KitChild` falls back to `Invoke-KitProcess` only if no
+  different session user is signed in. `runas /trustlevel` is not used: it gives a restricted token, not a normal one. Separately, any
   winget run as admin that exits `0x8A150056` (installer prohibits elevation, manifest `elevationProhibited`) or
   `0x8A15007D` (admin context prohibited for a user-scope package) is retried once de-elevated, catalogue flag or
   not. `MYWINKIT_SIMULATE_DEELEVATE=ok|fail` fakes the result (tests).
@@ -326,7 +339,9 @@ No UI. Both menus call the same functions, so behaviour is identical in both.
     (`Get-KitRegistryAccess`), which tests replace with an in-memory stub.
 - **Update everything:** `Get-KitUpdateAllPlan -Installed -Updates` returns `Kit` (`Get-KitCatalogUpdateSet`:
   installed catalogue apps with a known newer version, plus script tools with a native updater and npm tools,
-  whose updates winget doesn't list; never Interactive or POST; `SelfUpdates` apps go to `SelfUpdating` instead,
+  whose updates winget doesn't list; never Interactive, POST, or `Unsigned` tools while Smart App Control is on
+  (those go to `Excluded` / `/auto` `Skipped` so `/auto` does not exit 2 on every run; they remain in Update AI
+  tools); `SelfUpdates` apps go to `SelfUpdating` instead,
   listed as "updates itself" and left out of `Run`) and `Other`: the rows of `winget upgrade`
   (`ConvertFrom-KitWingetUpgradeText`: first table only, so the "require explicit targeting" table and the footer
   are left out; the raw lines are reused from the last `Get-KitUpdates`) minus catalogue winget / Store / fallback
@@ -576,9 +591,10 @@ package | builtin name: `enable-rdp`, `dev-folder`, `wsl-ubuntu`, `tailnet`), `D
 tools, which updates it only when installed; never ticks or installs it), `Interactive` (needs the console, never
 under a spinner), `Elevated` (script: runs as administrator, own window when the menu isn't elevated), `Shell`
 (`pwsh` = run the script in PowerShell 7 instead of Windows PowerShell), `Detect` (built-in install check:
-`dev-folder`, `ctt-profile`, `wsl-ubuntu`, `hermes`, `tailnet`), `Exe` (file, or folder, that proves a script/npm install, env vars
+`dev-folder`, `ctt-profile`, `wsl-ubuntu`, `claude`, `hermes`, `tailnet`), `Exe` (file, or folder, that proves a script/npm install, env vars
 expanded), `Version` (command whose
-output has the installed version), `Update` (native updater, e.g. `claude update`), `Appx` (MSIX package name),
+output has the installed version), `Update` (native updater, e.g. `claude update`, `hermes update --yes`),
+`ScriptArgs` (arguments passed to a script installer via scriptblock, e.g. `-NonInteractive`), `Appx` (MSIX package name),
 `Uninstall` (regex on the uninstall DisplayName), `Fallback` (winget ID when a direct download can't be resolved),
 `Requires` (command that must exist first), `NoAdmin` (the installer must not run as administrator: from an
 elevated kit it runs at the signed-in user's normal rights, see [the engine](#the-engine-srccorepsm1); never on an

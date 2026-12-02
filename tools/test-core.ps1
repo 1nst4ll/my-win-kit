@@ -166,7 +166,7 @@ Set-KitLocalPref -Name 'elevateAtStart' -Value $true
 
 Write-Host 'NoAdmin: installers that must not run as administrator (de-elevated from an elevated kit):'
 $noAdmin = @($cat | Where-Object NoAdmin | ForEach-Object Id | Sort-Object)
-Check (($noAdmin -join ',') -eq '10,36,38,46,53,55') "NoAdmin set = OneDrive, VS Code, GitHub Desktop, Claude Code CLI, Cursor, Antigravity IDE ($(@($cat | Where-Object NoAdmin | ForEach-Object Name) -join ', '))"
+Check (($noAdmin -join ',') -eq '10,36,38,46,47,53,55,56,57') "NoAdmin set = OneDrive, VS Code, GitHub Desktop, Claude Code CLI, KiloCode CLI, Cursor, Antigravity IDE, Hermes CLI, Antigravity CLI ($(@($cat | Where-Object NoAdmin | ForEach-Object Name) -join ', '))"
 Check (@($cat | Where-Object { $_.NoAdmin -and ($_.Interactive -or $_.Elevated) }).Count -eq 0) 'NoAdmin is never on an Interactive or Elevated item'
 $vs = $byId[36]; $np = $byId[2]
 Check (Test-KitDeElevate -Package $vs -IsAdmin $true) 'routing: NoAdmin + elevated kit -> de-elevated'
@@ -585,7 +585,7 @@ Check (((Get-KitWingetInstallArgs -WId '9NKSQGP7F2NH' -Method 'msstore') -join '
 $r = Invoke-KitPackage -Package $byId[2] -Installed $null -DryRun
 Check ($r.Detail -like '*--installer-type nullsoft*') "Notepad++ not installed (dry run): $($r.Detail)"
 $r = Invoke-KitPackage -Package $byId[2] -Installed '8.9' -DryRun
-Check ($r.Detail -notlike '*--installer-type*') "Notepad++ installed (dry run): the upgrade keeps its type ($($r.Detail))"
+Check ($r.Detail -like 'winget upgrade Notepad++.Notepad++*' -and $r.Detail -notlike '*--installer-type*') "Notepad++ installed (dry run): uses winget upgrade and keeps its type ($($r.Detail))"
 
 Write-Host 'in use (install folder from Add/Remove Programs + a fake process list, nothing killed):'
 $arp = @([pscustomobject]@{ Name = 'Git'; Version = '2.55'; InstallLocation = 'C:\Program Files\Git\'; DisplayIcon = '' },
@@ -819,6 +819,155 @@ try {
     $hv2 = Get-KitToolVersion -Package $byId[56]
     Check ($hv2 -eq '0.16.0') "Get-KitToolVersion uses the detect, not hermes --version ($hv2)"
 } finally { $env:LOCALAPPDATA = $keepLad; Remove-Item -LiteralPath $fakeLad -Recurse -Force -ErrorAction SilentlyContinue }
+
+Write-Host 'CLI update hardening (kit 2.8.8):'
+Check ($byId[56].NoAdmin -and $byId[56].Update -eq 'hermes update --yes' -and $byId[56].ScriptArgs -eq '-NonInteractive') 'Hermes CLI (56): NoAdmin, hermes update --yes, ScriptArgs -NonInteractive'
+Check ($byId[57].NoAdmin -and $byId[47].NoAdmin -and $byId[46].Detect -eq 'claude') 'Antigravity CLI (57) + KiloCode CLI (47): NoAdmin; Claude Code CLI (46): Detect claude'
+
+# Get-KitRemoteScriptArgs: exit-code propagation + switch parameter binding (local file:/// scripts, no network)
+$rsTmp = Join-Path ([IO.Path]::GetTempPath()) ('mwk-rs-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $rsTmp -Force | Out-Null
+try {
+    $retScript = Join-Path $rsTmp 'ret-fail.ps1'
+    [IO.File]::WriteAllText($retScript, '$global:LASTEXITCODE = 7; return')
+    $rsArgs = Get-KitRemoteScriptArgs -Url ([Uri]$retScript).AbsoluteUri
+    $rsRun = Invoke-KitProcess -FilePath 'powershell.exe' -ArgumentList $rsArgs -TimeoutSec 20
+    Check ($rsRun.Ec -eq 7) "Get-KitRemoteScriptArgs: vendor return with LASTEXITCODE=7 exits 7, not 0 (got $($rsRun.Ec))"
+
+    $niScript = Join-Path $rsTmp 'ni-check.ps1'
+    [IO.File]::WriteAllText($niScript, 'param([switch]$NonInteractive); if ($NonInteractive) { "NI=TRUE" } else { "NI=FALSE"; $global:LASTEXITCODE = 2; return }')
+    $niArgs = Get-KitRemoteScriptArgs -Url ([Uri]$niScript).AbsoluteUri -ScriptArgs @('-NonInteractive')
+    $niRun = Invoke-KitProcess -FilePath 'powershell.exe' -ArgumentList $niArgs -TimeoutSec 20
+    Check ($niRun.Ec -eq 0 -and (@($niRun.Out) -join ' ').Contains('NI=TRUE')) "Get-KitRemoteScriptArgs -ScriptArgs -NonInteractive binds switch parameter (ec=$($niRun.Ec), out=$(@($niRun.Out) -join ' '))"
+
+    # Claude Code detection via PATH (matches Test-KitClaudeCode, incl. WinGet installs)
+    $fakeClaude = Join-Path $rsTmp 'claude-fake.cmd'
+    [IO.File]::WriteAllText($fakeClaude, "@echo off`r`necho 2.1.334 (Claude Code)`r`n")
+    $savedClaude = & $core { ${function:Test-KitClaudeCode} }
+    & $core { param($p) $script:TestFakeClaude = $p; function script:Test-KitClaudeCode { return $script:TestFakeClaude } } $fakeClaude
+    try {
+        $cv = Get-KitDetect -Name 'claude'
+        Check ($cv -eq '2.1.334') "Get-KitDetect -Name claude uses Test-KitClaudeCode and reads version ($cv)"
+    } finally { & $core { param($f) Set-Item function:script:Test-KitClaudeCode $f } $savedClaude }
+} finally { Remove-Item -LiteralPath $rsTmp -Recurse -Force -ErrorAction SilentlyContinue }
+
+# Timeout line recognised by Get-KitFailLine
+$tfl = & $core { Get-KitFailLine -Out @('Running hermes update --yes...', 'timed out after 600 s') }
+Check ($tfl -eq 'timed out after 600 s') "Get-KitFailLine surfaces timeouts ($tfl)"
+
+# Invoke-KitChild de-elevated fallback: headless falls back to Invoke-KitProcess, over-the-shoulder (other user) does not
+$savedChild = & $core { @{ D = ${function:Invoke-KitDeElevated}; P = ${function:Invoke-KitProcess}; U = ${function:Get-KitSessionUser} } }
+& $core {
+    $script:ChildMockLog = [System.Collections.Generic.List[string]]::new()
+    function script:Invoke-KitDeElevated { param([string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSec = 3600) [void]$ArgumentList; $script:ChildMockLog.Add("de:$FilePath`:$TimeoutSec"); return @{ Ec = 1; Out = @(); Err = @('no explorer'); Started = $false } }
+    function script:Invoke-KitProcess { param([string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSec = 0) [void]$ArgumentList; $script:ChildMockLog.Add("proc:$FilePath`:$TimeoutSec"); return @{ Ec = 0; Out = @('ran'); Err = @(); Started = $true } }
+    function script:Get-KitSessionUser { return $script:ChildMockUser }
+}
+try {
+    & $core { $script:ChildMockUser = $null; $script:ChildMockLog.Clear() }
+    $c1 = Invoke-KitChild -FilePath 'demo.exe' -ArgumentList @('update') -DeElevate -TimeoutSec 600
+    $log1 = @(& $core { $script:ChildMockLog })
+    Check ($c1.Started -and $c1.Ec -eq 0 -and ($log1 -join ',') -eq 'de:demo.exe:600,proc:demo.exe:600') "Invoke-KitChild headless fallback runs Invoke-KitProcess with timeout ($($log1 -join ','))"
+
+    & $core { $script:ChildMockUser = @{ Sid = 'S-1-5-21-0-0-0-1001'; Name = 'PC\other' }; $script:ChildMockLog.Clear() }
+    $c2 = Invoke-KitChild -FilePath 'demo.exe' -ArgumentList @('update') -DeElevate -TimeoutSec 600
+    $log2 = @(& $core { $script:ChildMockLog })
+    Check (-not $c2.Started -and $c2.Ec -eq 1 -and ($log2 -join ',') -eq 'de:demo.exe:600') "Invoke-KitChild does not fall back into admin profile when another session user exists ($($log2 -join ','))"
+} finally {
+    & $core { param($s) Set-Item function:script:Invoke-KitDeElevated $s.D; Set-Item function:script:Invoke-KitProcess $s.P; Set-Item function:script:Get-KitSessionUser $s.U } $savedChild
+}
+
+# Script result hardening: full-output SAC check, post-install missing binary, empty post-update version
+$savedScr = & $core { @{ C = ${function:Invoke-KitCommandLine}; R = ${function:Invoke-KitRemoteScript}; P = ${function:Test-KitPackagePresent}; V = ${function:Get-KitToolVersion} } }
+$keepAdm3 = $env:MYWINKIT_SIMULATE_ADMIN; $keepSac3 = $env:MYWINKIT_SIMULATE_SAC
+$env:MYWINKIT_SIMULATE_ADMIN = '0'
+$scrPk = [pscustomobject]@{ Id = 992; Name = 'Mock CLI'; Group = 'DEV'; GroupOrder = 0; Method = 'script'; Ref = 'https://example.invalid/i.ps1'; Update = 'mock update'; ScriptArgs = $null; Exe = 'C:\no\such\mock.exe'; Requires = $null; Interactive = $false; Elevated = $false; Shell = $null; NoAdmin = $false; Version = 'mock --version'; Detect = $null; Uninstall = $null; SelfUpdates = $false; Unsigned = $false; InstallerType = $null; Scope = $null; HashNote = $null; AI = $true; Appx = $null; Fallback = $null }
+& $core {
+    function script:Invoke-KitCommandLine { param([string]$CommandLine, [string]$Exe, [switch]$DeElevate, [int]$TimeoutSec = 600) [void]$CommandLine; [void]$Exe; [void]$DeElevate; [void]$TimeoutSec; $script:LastOutput = @($script:MockScrOut); $script:LastFailLine = $script:MockScrFail; return $script:MockScrEc }
+    function script:Invoke-KitRemoteScript { param([string]$Url, [string[]]$ScriptArgs, [switch]$Attached, [string]$Shell, [switch]$Elevated, [switch]$DeElevate, [int]$TimeoutSec = 600) [void]$Url; [void]$ScriptArgs; [void]$Attached; [void]$Shell; [void]$Elevated; [void]$DeElevate; [void]$TimeoutSec; $script:LastOutput = @($script:MockScrOut); $script:LastFailLine = $script:MockScrFail; return $script:MockScrEc }
+    function script:Test-KitPackagePresent { param($Package) [void]$Package; return $script:MockScrPresent }
+    function script:Get-KitToolVersion { param($Package) [void]$Package; return $script:MockScrVer }
+}
+try {
+    $env:MYWINKIT_SIMULATE_SAC = 'on'
+    & $core { $script:MockScrEc = 1; $script:MockScrOut = @('An Application Control policy has blocked this file.', 'Update failed'); $script:MockScrFail = 'Update failed'; $script:MockScrPresent = $true; $script:MockScrVer = '1.0' }
+    $r = Invoke-KitPackage -Package $scrPk -Installed '1.0' -Mode update
+    Check ($r.Status -eq 'blocked' -and $r.Detail -like '*Smart App Control*') "script SAC check scans full output even when LastFailLine is overwritten ($($r.Status): $($r.Detail))"
+
+    $env:MYWINKIT_SIMULATE_SAC = 'off'
+    & $core { $script:MockScrEc = 0; $script:MockScrOut = @('error: download aborted'); $script:MockScrFail = ''; $script:MockScrPresent = $false; $script:MockScrVer = $null }
+    $r = Invoke-KitPackage -Package $scrPk -Installed $null
+    Check ($r.Status -eq 'failed' -and $r.Detail -like '*not found afterwards*') "script fresh install exit 0 with missing binary -> failed, not installed ($($r.Status): $($r.Detail))"
+
+    & $core { $script:MockScrEc = 0; $script:MockScrOut = @('ok'); $script:MockScrFail = ''; $script:MockScrPresent = $true; $script:MockScrVer = $null }
+    $r = Invoke-KitPackage -Package $scrPk -Installed '1.0' -Mode update
+    Check ($r.Status -eq 'done' -and $r.Detail -like '*version could not be read*') "script update exit 0 with unreadable version -> done, not falsely updated ($($r.Status): $($r.Detail))"
+
+    & $core { $script:MockScrEc = 0; $script:MockScrOut = @('ok'); $script:MockScrPresent = $false; $script:MockScrVer = $null }
+    $r = Invoke-KitPackage -Package $scrPk -Installed '1.0' -Mode update
+    Check ($r.Status -eq 'failed' -and $r.Detail -like '*not found afterwards*') "script update exit 0 with missing binary -> failed ($($r.Status): $($r.Detail))"
+} finally {
+    & $core { param($s) Set-Item function:script:Invoke-KitCommandLine $s.C; Set-Item function:script:Invoke-KitRemoteScript $s.R; Set-Item function:script:Test-KitPackagePresent $s.P; Set-Item function:script:Get-KitToolVersion $s.V } $savedScr
+    $env:MYWINKIT_SIMULATE_SAC = $keepSac3
+}
+
+# Method: 'npm' hardening (@latest, timeout, current/updated, Get-KitFailLine)
+$savedNpm = & $core { @{ C = ${function:Invoke-KitChild}; G = ${function:Get-KitNpmGlobals} } }
+$npmPk = [pscustomobject]@{ Id = 993; Name = 'Mock NPM'; Group = 'DEV'; GroupOrder = 0; Method = 'npm'; Ref = '@mock/cli'; Update = $null; ScriptArgs = $null; Exe = $null; Requires = $null; Interactive = $false; Elevated = $false; Shell = $null; NoAdmin = $true; Version = $null; Detect = $null; Uninstall = $null; SelfUpdates = $false; Unsigned = $false; InstallerType = $null; Scope = $null; HashNote = $null; AI = $true; Appx = $null; Fallback = $null }
+& $core {
+    function script:Invoke-KitChild { param([string]$FilePath, [string[]]$ArgumentList, [switch]$DeElevate, [int]$TimeoutSec = 0) [void]$DeElevate; $script:MockNpmCall = "$FilePath $($ArgumentList -join ' ') t=$TimeoutSec"; return $script:MockNpmRes }
+    function script:Get-KitNpmGlobals { return $script:MockNpmGlob }
+}
+try {
+    & $core { $script:MockNpmRes = @{ Ec = 0; Out = @('ok'); Err = @(); Started = $true }; $script:MockNpmGlob = @{ '@mock/cli' = '1.0.0' } }
+    $r = Invoke-KitPackage -Package $npmPk -Installed '1.0.0' -Mode update
+    $call = & $core { $script:MockNpmCall }
+    Check ($call -eq 'npm install -g @mock/cli@latest t=600' -and $r.Status -eq 'current' -and $r.To -eq '1.0.0') "npm uses @latest + timeout and detects current ($call -> $($r.Status) $($r.To))"
+
+    & $core { $script:MockNpmGlob = @{ '@mock/cli' = '1.1.0' } }
+    $r = Invoke-KitPackage -Package $npmPk -Installed '1.0.0' -Mode update
+    Check ($r.Status -eq 'updated' -and $r.To -eq '1.1.0') "npm detects updated version ($($r.Status): $($r.From) -> $($r.To))"
+
+    & $core { $script:MockNpmRes = @{ Ec = 1; Out = @(); Err = @('npm error EBUSY: resource busy or locked'); Started = $true } }
+    $r = Invoke-KitPackage -Package $npmPk -Installed '1.0.0' -Mode update
+    Check ($r.Status -eq 'failed' -and $r.Detail -like '*EBUSY*(exit 1)') "npm failure extracts Get-KitFailLine ($($r.Detail))"
+} finally {
+    & $core { param($s) Set-Item function:script:Invoke-KitChild $s.C; Set-Item function:script:Get-KitNpmGlobals $s.G } $savedNpm
+}
+
+# SAC-blocked Unsigned tool (Hermes) excluded from Update everything and /auto (no permanent exit 2), kept in Update AI tools
+$env:MYWINKIT_SIMULATE_SAC = 'on'
+try {
+    $sacSet = @(Get-KitCatalogUpdateSet -Installed @{ 56 = '0.9'; 46 = '2.0' } -Packages $cat)
+    $sacAll = Get-KitUpdateAllPlan -Installed @{ 56 = '0.9'; 46 = '2.0' } -Updates @{} -UpgradeLines @() -Pinned @() -Packages $cat -ManagerItems @()
+    $sacAuto = Get-KitAutoPlan -Installed @{ 56 = '0.9'; 46 = '2.0' } -Updates @{} -UpgradeLines @() -Pinned @() -Packages $cat -ManagerItems @()
+    $sacAi = @(Get-KitAiUpdateSet -Installed @{ 56 = '0.9'; 46 = '2.0' } -Packages $cat)
+    Check (@($sacSet | Where-Object Id -eq 56).Count -eq 0 -and @($sacAll.Run | Where-Object Id -eq 56).Count -eq 0 -and @($sacAll.Excluded | Where-Object { $_.Name -eq 'Hermes CLI' -and $_.Why -like '*Smart App Control*' }).Count -eq 1) 'SAC on: Hermes excluded from Update everything Run and listed in Excluded'
+    Check (@($sacAuto.Run | Where-Object Id -eq 56).Count -eq 0 -and @($sacAuto.Skipped | Where-Object Id -eq 56).Count -eq 1 -and @($sacAi | Where-Object Id -eq 56).Count -eq 1) 'SAC on: Hermes moved to /auto Skipped (no permanent exit 2), still shown in Update AI tools'
+} finally {
+    $env:MYWINKIT_SIMULATE_SAC = $keepSac3
+}
+
+# winget upgrade for installed apps + fallback to winget install if winget upgrade reports "No installed package found"
+$ua = Get-KitWingetInstallArgs -WId 'OpenAI.Codex' -Method 'winget' -InstallerType 'portable' -Scope 'user' -Upgrade
+Check (($ua -join ' ') -like 'upgrade --id OpenAI.Codex --exact*--source winget' -and ($ua -join ' ') -notmatch '--installer-type|--scope') "Get-KitWingetInstallArgs -Upgrade uses upgrade without type/scope: $($ua -join ' ')"
+$savedWg2 = & $core { @{ W = ${function:Invoke-KitWinget}; V = ${function:Get-KitPkgVersion}; F = ${function:Find-KitReplacementId} } }
+& $core {
+    $script:WgFbCalls = [System.Collections.Generic.List[string]]::new()
+    $script:WgFbReplaced = $false
+    function script:Invoke-KitWinget { param([string[]]$WingetArgs, [switch]$DeElevate) [void]$DeElevate; $script:WgFbCalls.Add('winget ' + ($WingetArgs -join ' ')); if ($WingetArgs[0] -eq 'upgrade') { return @{ Ec = -1978335212; Out = @('No installed package found matching input criteria.') } }; return @{ Ec = 0; Out = @('Successfully installed') } }
+    function script:Get-KitPkgVersion { param([string]$WId, [string]$Method) [void]$WId; [void]$Method; return '2.0' }
+    function script:Find-KitReplacementId { param($Package) [void]$Package; $script:WgFbReplaced = $true; return $null }
+}
+try {
+    $r = Invoke-KitPackage -Package $mockPk -Installed '1.0'
+    $fc = @(& $core { $script:WgFbCalls })
+    $rep = & $core { $script:WgFbReplaced }
+    Check ($r.Status -eq 'updated' -and $fc.Count -eq 2 -and $fc[0] -like 'winget upgrade*' -and $fc[1] -like 'winget install*' -and -not $rep) "installed winget app tries upgrade, falls back to install on 'No installed package found' without ID replacement ($($fc.Count) calls)"
+} finally {
+    & $core { param($s) Set-Item function:script:Invoke-KitWinget $s.W; Set-Item function:script:Get-KitPkgVersion $s.V; Set-Item function:script:Find-KitReplacementId $s.F } $savedWg2
+    $env:MYWINKIT_SIMULATE_ADMIN = $keepAdm3
+}
 
 Check ((Split-Path -Leaf (Start-KitLog)) -match "^install-\d{8}-\d{6}-$PID\.log$") 'install log name carries the PID (two runs in one second get two files)'
 

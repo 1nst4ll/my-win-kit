@@ -24,7 +24,7 @@
 
 Set-StrictMode -Version 2.0
 
-$script:KitVersion  = '2.8.7'   # bump with user-visible changes (shown in the menu banner)
+$script:KitVersion  = '2.8.8'   # bump with user-visible changes (shown in the menu banner)
 $script:KitRoot     = $null
 $script:BaseData    = $null
 $script:Catalog     = @()
@@ -72,6 +72,8 @@ $script:SelfChain = $null          # this process and its parents (never "in use
 $script:UA          = 'my-win-kit (PowerShell)'
 $script:LastUpgradeRaw = $null   # raw `winget upgrade` lines from the last Get-KitUpdates
 $script:LastFailLine = ''        # the line that names the problem in the last failed script/updater run
+$script:LastOutput = @()         # full output of the last script/updater run (SAC and verify checks)
+$script:CliTimeoutSec = 600      # default time limit (s) for CLI updaters, non-interactive scripts and npm
 
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
 
@@ -93,7 +95,7 @@ function ConvertTo-KitPackage($h, [hashtable]$Order, [string]$Origin = 'config')
         Default = [bool]$h['On']; On = [bool]$h['On']
         Method = [string]$h['Method']; Ref = [string]$h['Ref']; Desc = [string]$h['Desc']
         AI = [bool]$h['AI']; Interactive = [bool]$h['Interactive']
-        Update = $h['Update']; Version = $h['Version']; Exe = $h['Exe']; Appx = $h['Appx']
+        Update = $h['Update']; ScriptArgs = $h['ScriptArgs']; Version = $h['Version']; Exe = $h['Exe']; Appx = $h['Appx']
         Uninstall = $h['Uninstall']; Fallback = $h['Fallback']; Requires = $h['Requires']
         Elevated = [bool]$h['Elevated']; Shell = $h['Shell']; Detect = $h['Detect']
         NoAdmin = [bool]$h['NoAdmin']; SelfUpdates = [bool]$h['SelfUpdates']; Unsigned = [bool]$h['Unsigned']
@@ -680,7 +682,7 @@ function Get-KitFailLine {
     $lines = @($Out | Where-Object { $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() } |
         Where-Object { $_ -notmatch '^(Installer log is available|Downloading\s|https?://)' })
     for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-        if ($lines[$i] -match '(?i)fail|error|cancel|denied|blocked|unable|cannot|could not|not (found|applicable|supported|valid|newer|recognized)|no package|in use|restart') {
+        if ($lines[$i] -match '(?i)fail|error|cancel|denied|blocked|unable|cannot|could not|not (found|applicable|supported|valid|newer|recognized)|no package|in use|restart|timed?\s*out') {
             $s = $lines[$i]; if ($s.Length -gt 120) { $s = $s.Substring(0, 117) + '...' }
             return $s
         }
@@ -917,19 +919,20 @@ function Find-KitStoreFallback {
 
 function Get-KitWingetInstallArgs {
     <#
-    `winget install` arguments. The source is always named (winget items: the
-    community source only, so msstore lookups and duplicate matches never happen).
-    -InstallerType / -Scope (catalogue InstallerType / Scope) are for a FRESH
-    install only: the caller leaves them out when the app is installed, because
-    an upgrade must keep the installer type and scope that is already there.
+    `winget install` (or `winget upgrade` with -Upgrade) arguments. The source is
+    always named (winget items: the community source only, so msstore lookups and
+    duplicate matches never happen). -InstallerType / -Scope (catalogue
+    InstallerType / Scope) are for a FRESH install only: an upgrade keeps the
+    installer type and scope that is already there.
     Never: --force, --ignore-security-hash, --include-unknown, --all.
     #>
-    param([string]$WId, [string]$Method, [string]$Version = '', [string]$InstallerType = '', [string]$Scope = '')
-    $a = @('install', '--id', $WId, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+    param([string]$WId, [string]$Method, [string]$Version = '', [string]$InstallerType = '', [string]$Scope = '', [switch]$Upgrade)
+    $verb = if ($Upgrade) { 'upgrade' } else { 'install' }
+    $a = @($verb, '--id', $WId, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
     if ($Version) { $a += @('--version', $Version) }
     if ($Method -eq 'msstore') { $a += @('--source', 'msstore') } else { $a += @('--source', 'winget') }
-    if ($InstallerType) { $a += @('--installer-type', $InstallerType) }
-    if ($Scope) { $a += @('--scope', $Scope) }
+    if (-not $Upgrade -and $InstallerType) { $a += @('--installer-type', $InstallerType) }
+    if (-not $Upgrade -and $Scope) { $a += @('--scope', $Scope) }
     return $a
 }
 
@@ -1196,9 +1199,25 @@ function Enable-KitConsoleVt {
 }
 
 function Get-KitRemoteScriptArgs {
-    <# Arguments for a child PowerShell that runs a vendor one-liner (irm URL | iex). #>
-    param([Parameter(Mandatory)][string]$Url)
-    $cmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm '$Url' | iex"
+    <#
+    Arguments for a child PowerShell that runs a vendor one-liner.
+    Propagates $global:LASTEXITCODE so scripts that set it and `return` under
+    iex do not exit 0. -ScriptArgs invokes via scriptblock so switch parameters
+    such as -NonInteractive bind to the vendor script's param block.
+    #>
+    param([Parameter(Mandatory)][string]$Url, [string[]]$ScriptArgs = @())
+    $tls = '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072'
+    $sa = @($ScriptArgs | Where-Object { $null -ne $_ -and "$_".Trim() })
+    if ($sa.Count) {
+        $argText = ($sa | ForEach-Object {
+            $tok = [string]$_
+            if ($tok -match '^-[A-Za-z][A-Za-z0-9_]*$') { $tok } else { ConvertTo-KitPsLiteral $tok }
+        }) -join ' '
+        $body = "$tls; `$global:LASTEXITCODE = 0; & ([scriptblock]::Create((irm '$Url' -ErrorAction Stop))) $argText"
+    } else {
+        $body = "$tls; `$global:LASTEXITCODE = 0; irm '$Url' -ErrorAction Stop | iex"
+    }
+    $cmd = "$body; if (`$global:LASTEXITCODE) { exit `$global:LASTEXITCODE }"
     return , @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd)
 }
 
@@ -1207,22 +1226,25 @@ function Invoke-KitRemoteScript {
     Run a vendor one-liner (irm URL | iex) in a CHILD Windows PowerShell (or
     pwsh with -Shell pwsh) so a vendor `exit` or `throw` cannot close the menu.
     -Attached = shares the console (interactive menus); otherwise it runs
-    through Invoke-KitProcess (own hidden console) and its output is captured
-    to the log. -Elevated without admin rights: its own administrator window
-    (UAC); returns 1223 when the prompt is declined.
+    through Invoke-KitChild (own hidden console, -TimeoutSec limit) and its
+    output is captured to the log. -Elevated without admin rights: its own
+    administrator window (UAC); returns 1223 when the prompt is declined.
     #>
-    param([string]$Url, [switch]$Attached, [string]$Shell = '', [switch]$Elevated, [switch]$DeElevate)
+    param([string]$Url, [string[]]$ScriptArgs = @(), [switch]$Attached, [string]$Shell = '', [switch]$Elevated, [switch]$DeElevate, [int]$TimeoutSec = $script:CliTimeoutSec)
     $exe = 'powershell.exe'
     if ($Shell -eq 'pwsh') {
         $exe = Get-KitPwshPath
         if (-not $exe) { Write-KitLog "script: $Url needs PowerShell 7 (pwsh), not found"; return 1 }
     }
-    $argList = Get-KitRemoteScriptArgs -Url $Url
+    $script:LastOutput = @()
+    $argList = Get-KitRemoteScriptArgs -Url $Url -ScriptArgs $ScriptArgs
     $cmd = $argList[-1]
-    Write-KitLog "script: irm $Url | iex  (child $exe$(if ($Elevated) { ', elevated' }))"
+    $saNote = if (@($ScriptArgs | Where-Object { $null -ne $_ -and "$_".Trim() }).Count) { ' ' + (@($ScriptArgs | Where-Object { $null -ne $_ -and "$_".Trim() }) -join ' ') } else { '' }
+    Write-KitLog "script: irm $Url | iex$saNote  (child $exe$(if ($Elevated) { ', elevated' })$(if ($DeElevate) { ', de-elevated' }))"
     if ($Elevated -and -not (Test-KitAdmin)) {
         # Own administrator window (one UAC prompt); it waits for Enter so its output can be read.
-        $wrapped = "try { $cmd; `$c = 0 } catch { Write-Host `$_ -ForegroundColor Red; `$c = 1 }; Write-Host ''; [void](Read-Host 'Finished - press Enter to close this window'); exit `$c"
+        $elevBody = $cmd -replace ';\s*if \(\$global:LASTEXITCODE\) \{ exit \$global:LASTEXITCODE \}$', ''
+        $wrapped = "try { $elevBody; `$c = if (`$global:LASTEXITCODE) { [int]`$global:LASTEXITCODE } else { 0 } } catch { Write-Host `$_ -ForegroundColor Red; `$c = 1 }; Write-Host ''; [void](Read-Host 'Finished - press Enter to close this window'); exit `$c"
         $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($wrapped))
         try { $proc = Start-Process -FilePath $exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" -Verb RunAs -PassThru -ErrorAction Stop }
         catch { Write-KitLog '  administrator prompt declined'; return 1223 }
@@ -1232,8 +1254,9 @@ function Invoke-KitRemoteScript {
         & $exe @argList
         $ec = $LASTEXITCODE
     } else {
-        $r = Invoke-KitChild -FilePath $exe -ArgumentList $argList -DeElevate:$DeElevate
+        $r = Invoke-KitChild -FilePath $exe -ArgumentList $argList -DeElevate:$DeElevate -TimeoutSec $TimeoutSec
         $out = @(@($r.Out) + @($r.Err))
+        $script:LastOutput = $out
         $ec = $r.Ec
         foreach ($l in ($out | Where-Object { $_.Trim() } | Select-Object -Last 20)) { Write-KitLog "  | $l" }
         if ($ec -ne 0) { $script:LastFailLine = Get-KitFailLine -Out $out }
@@ -1244,15 +1267,17 @@ function Invoke-KitRemoteScript {
 }
 
 function Invoke-KitCommandLine {
-    <# Run a native command line like "claude update" (Invoke-KitProcess), captured to the log. #>
-    param([string]$CommandLine, [string]$Exe, [switch]$DeElevate)
+    <# Run a native command line like "claude update" (Invoke-KitChild, bounded by -TimeoutSec), captured to the log. #>
+    param([string]$CommandLine, [string]$Exe, [switch]$DeElevate, [int]$TimeoutSec = $script:CliTimeoutSec)
     $parts = $CommandLine -split '\s+'
     $file = $parts[0]
     if ($Exe) { $full = [Environment]::ExpandEnvironmentVariables($Exe); if (Test-Path -LiteralPath $full -PathType Leaf) { $file = $full } }
     if (-not [IO.Path]::IsPathRooted($file) -and -not (Get-Command $file -ErrorAction SilentlyContinue)) { Update-KitPath }
+    $script:LastOutput = @()
     Write-KitLog "run: $CommandLine$(if ($DeElevate) { '  (de-elevated)' })"
-    $r = Invoke-KitChild -FilePath $file -ArgumentList @($parts | Select-Object -Skip 1) -DeElevate:$DeElevate
+    $r = Invoke-KitChild -FilePath $file -ArgumentList @($parts | Select-Object -Skip 1) -DeElevate:$DeElevate -TimeoutSec $TimeoutSec
     $out = @(@($r.Out) + @($r.Err))
+    $script:LastOutput = $out
     $ec = $r.Ec
     if ($ec -ne 0) { $script:LastFailLine = Get-KitFailLine -Out $out }
     foreach ($l in ($out | Where-Object { $_.Trim() } | Select-Object -Last 15)) { Write-KitLog "  | $l" }
@@ -2040,6 +2065,19 @@ function Get-KitDetect {
         switch ($Name) {
             'dev-folder'  { if (Test-Path -LiteralPath (Get-KitDevFolderPath) -PathType Container) { return '' }; return $null }
             'ctt-profile' { if (Test-KitCttProfile) { return '' }; return $null }
+            'claude'      {
+                # Matches Test-KitClaudeCode (%USERPROFILE%\.local\bin\claude.exe or claude.exe on PATH, incl. WinGet)
+                $exe = Test-KitClaudeCode
+                if (-not $exe) { return $null }
+                try {
+                    $r = Invoke-KitProcess -FilePath $exe -ArgumentList @('--version') -TimeoutSec 20
+                    if ($r.Started -and -not $r['TimedOut']) {
+                        $v = Get-KitVersionText ((@($r.Out) + @($r.Err)) -join "`n")
+                        if ($v) { return $v }
+                    }
+                } catch {}
+                return ''
+            }
             'hermes'      {
                 # Read the installed package metadata: `hermes --version` runs a git fetch that can hang for minutes.
                 $root = Join-Path $env:LOCALAPPDATA 'hermes\hermes-agent'
@@ -2236,7 +2274,7 @@ function Invoke-KitDeElevated {
         $td.Settings.AllowDemandStart = $true
         $td.Settings.DisallowStartIfOnBatteries = $false
         $td.Settings.StopIfGoingOnBatteries = $false
-        $td.Settings.ExecutionTimeLimit = 'PT2H'
+        $td.Settings.ExecutionTimeLimit = [Xml.XmlConvert]::ToString([TimeSpan]::FromSeconds([Math]::Max($TimeoutSec + 60, 120)))
         $td.Settings.Hidden = $true
         $act = $td.Actions.Create(0)       # TASK_ACTION_EXEC
         $act.Path = $exe
@@ -2259,7 +2297,7 @@ function Invoke-KitDeElevated {
             return @{ Ec = $ec; Out = $lines; Err = @(); Started = $true }
         }
         $last = 0; try { $last = [int]$folder.GetTask($name).LastTaskResult } catch {}
-        if ($sw.Elapsed.TotalSeconds -ge $TimeoutSec) { try { $folder.GetTask($name).Stop(0) } catch {}; return @{ Ec = 1; Out = $lines; Err = @("timed out after $TimeoutSec s"); Started = $true } }
+        if ($sw.Elapsed.TotalSeconds -ge $TimeoutSec) { try { $folder.GetTask($name).Stop(0) } catch {}; return @{ Ec = 1; Out = $lines; Err = @("timed out after $TimeoutSec s"); Started = $true; TimedOut = $true } }
         return @{ Ec = $(if ($last) { $last } else { 1 }); Out = $lines; Err = @('the de-elevated task ended without a result (task result 0x{0:X8})' -f $last); Started = $true }
     } catch {
         return @{ Ec = 1; Out = @(); Err = @("could not run at normal user rights: $($_.Exception.Message)"); Started = $false }
@@ -2270,10 +2308,27 @@ function Invoke-KitDeElevated {
 }
 
 function Invoke-KitChild {
-    <# Invoke-KitProcess, or Invoke-KitDeElevated when -DeElevate (NoAdmin package, elevated kit). #>
-    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [switch]$DeElevate)
-    if ($DeElevate) { return (Invoke-KitDeElevated -FilePath $FilePath -ArgumentList $ArgumentList) }
-    return (Invoke-KitProcess -FilePath $FilePath -ArgumentList $ArgumentList)
+    <#
+    Invoke-KitProcess, or Invoke-KitDeElevated when -DeElevate (NoAdmin package,
+    elevated kit). When de-elevation cannot start (e.g. headless / SSH session
+    with no Explorer, or same-account Task Scheduler failure), falls back to
+    Invoke-KitProcess only if no OTHER session user is signed in.
+    #>
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [switch]$DeElevate, [int]$TimeoutSec = 0)
+    if ($DeElevate) {
+        $deArgs = @{ FilePath = $FilePath; ArgumentList = $ArgumentList }
+        if ($TimeoutSec -gt 0) { $deArgs['TimeoutSec'] = $TimeoutSec }
+        $r = Invoke-KitDeElevated @deArgs
+        if ($r.Started) { return $r }
+        $su = Get-KitSessionUser
+        $meSid = try { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { '' }
+        if (-not $su -or ($meSid -and $su.Sid -eq $meSid)) {
+            Write-KitLog "  could not drop administrator rights ($(@($r.Err) -join ' ')) - running in this (same user) context"
+            return (Invoke-KitProcess -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSec $TimeoutSec)
+        }
+        return $r
+    }
+    return (Invoke-KitProcess -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSec $TimeoutSec)
 }
 
 # ================================================================ essentials (the loader sets these up at every start)
@@ -2766,11 +2821,7 @@ function Install-KitClaudeCode {
     if ($OnStatus) { try { & $OnStatus 'installing Claude Code (official installer, about a minute)' } catch {} }
     $argList = Get-KitRemoteScriptArgs -Url $script:ClaudeInstallUrl
     Write-KitLog "essentials: Claude Code: irm $($script:ClaudeInstallUrl) | iex$(if ($de) { '  (de-elevated)' })"
-    $r = Invoke-KitChild -FilePath 'powershell.exe' -ArgumentList $argList -DeElevate:$de
-    if ($de -and -not $r.Started) {
-        Write-KitLog "  could not drop administrator rights ($(@($r.Err) -join ' ')) - running the installer in this (same user) context"
-        $r = Invoke-KitProcess -FilePath 'powershell.exe' -ArgumentList $argList
-    }
+    $r = Invoke-KitChild -FilePath 'powershell.exe' -ArgumentList $argList -DeElevate:$de -TimeoutSec $script:CliTimeoutSec
     $out = @(@($r.Out) + @($r.Err))
     foreach ($l in ($out | Where-Object { "$_".Trim() } | Select-Object -Last 15)) { Write-KitLog "  | $l" }
     Write-KitLog "  exit $($r.Ec)"
@@ -2879,11 +2930,14 @@ function Get-KitCatalogUpdateSet {
     Installed catalogue apps to update: a newer version is known
     (Get-KitUpdates), or the tool updates itself (script with a native
     updater such as `claude update`, npm tools: winget does not list those).
-    Interactive and POST items are left out (they need a person).
+    Interactive, POST, and Unsigned items blocked by Smart App Control are
+    left out (they need a person).
     #>
     param([Parameter(Mandatory)][hashtable]$Installed, [hashtable]$Updates = @{}, [object[]]$Packages = $script:Catalog)
+    $sac = Test-KitSmartAppControl
     return @($Packages | Where-Object {
         $Installed.ContainsKey($_.Id) -and -not $_.Interactive -and $_.Group -ne 'POST' -and
+        -not ($sac -and (Get-KitProp $_ 'Unsigned')) -and
         ($Updates.ContainsKey($_.Id) -or ($_.Method -eq 'script' -and $_.Update) -or $_.Method -eq 'npm')
     })
 }
@@ -2945,6 +2999,14 @@ function Get-KitUpdateAllPlan {
         if ($why) { $excluded += [pscustomobject]@{ Id = $row.Id; Name = $row.Name; Why = $why }; continue }
         $n++
         $others += New-KitPcUpgrade -Row $row -Id (-$n) -GroupOrder $gOrder
+    }
+    if (Test-KitSmartAppControl) {
+        foreach ($p in $Packages) {
+            if ($Installed.ContainsKey($p.Id) -and -not $p.Interactive -and $p.Group -ne 'POST' -and (Get-KitProp $p 'Unsigned') -and
+                ($Updates.ContainsKey($p.Id) -or ($p.Method -eq 'script' -and $p.Update) -or $p.Method -eq 'npm')) {
+                $excluded += [pscustomobject]@{ Id = [string]$p.Ref; Name = $p.Name; Why = 'blocked by Smart App Control' }
+            }
+        }
     }
     # SelfUpdates apps (Chrome, Office, Teams ...) keep themselves current and run ahead of winget:
     # listed as "updates itself", left out of Run (a person can still tick them on the review screen)
@@ -3347,9 +3409,11 @@ function Get-KitAutoPlan {
     param([Parameter(Mandatory)][hashtable]$Installed, [hashtable]$Updates = @{}, [string[]]$UpgradeLines = $null, [string[]]$Pinned = $null, [object[]]$Packages = $script:Catalog, [object[]]$ManagerItems = $null)
     $all = Get-KitUpdateAllPlan -Installed $Installed -Updates $Updates -UpgradeLines $UpgradeLines -Pinned $Pinned -Packages $Packages -ManagerItems $ManagerItems
     $install = @(); $skipped = @()
+    $sac = Test-KitSmartAppControl
     foreach ($p in $Packages) {
         $isInst = $Installed.ContainsKey($p.Id)
         if ($p.Interactive -or $p.Group -eq 'POST') { if ($p.Default -or $isInst) { $skipped += $p }; continue }
+        if ($sac -and (Get-KitProp $p 'Unsigned')) { if ($p.Default -or $isInst) { $skipped += $p }; continue }
         if (-not $isInst -and $p.Default) { $install += $p }
     }
     return [pscustomobject]@{
@@ -3397,6 +3461,21 @@ function New-KitResult {
     }
 }
 
+function Test-KitPackagePresent {
+    <# $true when a script package's Detect or Exe confirms it is installed, or when the package declares neither. #>
+    param([Parameter(Mandatory)]$Package)
+    $hasCheck = $false
+    if (Get-KitProp $Package 'Detect') {
+        $hasCheck = $true
+        if ($null -ne (Get-KitDetect -Name $Package.Detect)) { return $true }
+    }
+    if (Get-KitProp $Package 'Exe') {
+        $hasCheck = $true
+        if (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($Package.Exe))) { return $true }
+    }
+    return (-not $hasCheck)
+}
+
 function Invoke-KitPackage {
     <#
     .SYNOPSIS
@@ -3408,7 +3487,8 @@ function Invoke-KitPackage {
     .PARAMETER Installed
         Version from Get-KitInstalled ($null = not installed).
     .PARAMETER Mode
-        install (default) or update (prefer the tool's native updater).
+        install (default) or update (logged; installed script tools with an Update
+        command always run their native updater in either mode).
     .PARAMETER OnStatus
         Optional scriptblock called with short progress text.
     #>
@@ -3466,14 +3546,16 @@ function Invoke-KitPackage {
                 # installer type / scope only for a fresh install: an upgrade keeps what is installed
                 $itype = ''; $scope = ''
                 if (-not $isInst) { $itype = [string](Get-KitProp $p 'InstallerType'); $scope = [string](Get-KitProp $p 'Scope') }
-                $a = Get-KitWingetInstallArgs -WId $p.Ref -Method $p.Method -InstallerType $itype -Scope $scope
+                $a = Get-KitWingetInstallArgs -WId $p.Ref -Method $p.Method -InstallerType $itype -Scope $scope -Upgrade:$isInst
                 if ($DryRun) {
-                    $what = "winget install $($p.Ref)"; if ($p.Method -eq 'msstore') { $what += ' (Store)' }
+                    $verb = if ($isInst) { 'upgrade' } else { 'install' }
+                    $what = "winget $verb $($p.Ref)"; if ($p.Method -eq 'msstore') { $what += ' (Store)' }
                     if ($itype) { $what += " --installer-type $itype" }
                     if ($scope) { $what += " --scope $scope" }
                     return New-KitResult $p 'dryrun' $from '' "$what$deNote" '' $sw.Elapsed.TotalSeconds
                 }
-                Step $(if ($de) { 'installing with winget at normal user rights' } else { 'installing with winget' })
+                $actionWord = if ($isInst) { 'upgrading' } else { 'installing' }
+                Step $(if ($de) { "$actionWord with winget at normal user rights" } else { "$actionWord with winget" })
                 $r = Invoke-KitWinget $a -DeElevate:$de
                 $healed = ''
                 # The installer refuses an administrator context (manifest: elevationProhibited, or a
@@ -3483,6 +3565,13 @@ function Invoke-KitPackage {
                     Step 'the installer refuses admin rights - retrying at normal user rights'
                     $r = Invoke-KitWinget $a -DeElevate
                     if ($r.Ec -eq 0) { $healed = 'ran at normal user rights (installer refuses admin)' }
+                }
+
+                # An app detected by Uninstall regex or Appx may not match winget's upgrade table: fall back to install once
+                if ($isInst -and $r.Ec -eq $script:WG_NOT_FOUND -and ((@($r.Out) -join "`n") -match 'No installed package found')) {
+                    Write-KitLog '  winget upgrade did not match the installed package - trying winget install'
+                    $a = Get-KitWingetInstallArgs -WId $p.Ref -Method $p.Method
+                    $r = Invoke-KitWinget $a -DeElevate:$de
                 }
 
                 if ($r.Ec -eq $script:WG_NOT_FOUND) {
@@ -3592,38 +3681,56 @@ function Invoke-KitPackage {
             }
 
             'script' {
-                # Already installed + has a native updater -> use it (claude update, agy update)
+                # Already installed + has a native updater -> use it (claude update, agy update, hermes update --yes)
                 $useUpdate = $isInst -and [bool]$p.Update
+                $rawSa = Get-KitProp $p 'ScriptArgs'
+                $scriptArgs = @()
+                if ($rawSa -is [System.Collections.IList] -and $rawSa -isnot [string]) { $scriptArgs = @($rawSa | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }) }
+                elseif ($rawSa) { $scriptArgs = @(([string]$rawSa) -split '\s+' | Where-Object { $_ }) }
                 if ($DryRun) {
                     $child = if ($p.Shell -eq 'pwsh') { 'child pwsh' } else { 'child process' }
                     if ($p.Elevated) { $child += ', as administrator' }
-                    $what = if ($useUpdate) { $p.Update } else { "irm $($p.Ref) | iex ($child)" }
+                    $saText = if ($scriptArgs.Count) { ' ' + ($scriptArgs -join ' ') } else { '' }
+                    $what = if ($useUpdate) { $p.Update } else { "irm $($p.Ref) | iex$saText ($child)" }
                     return New-KitResult $p 'dryrun' $from '' "$what$deNote" '' $sw.Elapsed.TotalSeconds
                 }
                 $script:LastFailLine = ''
+                $script:LastOutput = @()
                 if ($useUpdate) {
                     Step "running $($p.Update)"
                     $ec = Invoke-KitCommandLine -CommandLine $p.Update -Exe $p.Exe -DeElevate:$de
                 } else {
                     Step 'running the official installer'
                     if ($p.Elevated -and -not (Test-KitAdmin)) { Step 'it opens its own administrator window (Windows asks first)' }
-                    $ec = Invoke-KitRemoteScript -Url $p.Ref -Attached:$p.Interactive -Shell ([string]$p.Shell) -Elevated:$p.Elevated -DeElevate:$de
+                    $ec = Invoke-KitRemoteScript -Url $p.Ref -ScriptArgs $scriptArgs -Attached:$p.Interactive -Shell ([string]$p.Shell) -Elevated:$p.Elevated -DeElevate:$de
                 }
                 if ($ec -eq 1223) { return New-KitResult $p 'failed' $from '' 'administrator prompt declined' '' $sw.Elapsed.TotalSeconds }
                 if ($ec -ne 0) {
                     # Smart App Control on, and the tool's program was refused: not a failure of the kit or the tool
-                    if ((Test-KitAppControlBlock -Out @($script:LastFailLine)) -and (Test-KitSmartAppControl)) {
+                    if ((Test-KitAppControlBlock -Out $script:LastOutput) -and (Test-KitSmartAppControl)) {
                         return New-KitResult $p 'blocked' $from '' 'blocked by Smart App Control (Windows refused its program); use it in WSL, or turn Smart App Control off' '' $sw.Elapsed.TotalSeconds
                     }
                     # a short reason from the child's own output when it names one (e.g. "blocked by an Application Control policy")
                     $why = if ($script:LastFailLine) { "$($script:LastFailLine) (exit $ec)" } else { "exit code $ec (see log)" }
                     return New-KitResult $p 'failed' $from '' $why '' $sw.Elapsed.TotalSeconds
                 }
+                if ($p.Interactive) { return New-KitResult $p 'done' $from '' '' '' $sw.Elapsed.TotalSeconds }
+                Update-KitPath
+                if (-not (Test-KitPackagePresent -Package $p)) {
+                    $why = Get-KitFailLine -Out $script:LastOutput
+                    $verb = if ($useUpdate) { 'updater' } else { 'installer' }
+                    $det = if ($why) { "$why ($verb exit 0, but $($p.Name) was not found afterwards)" } else { "$verb exited 0, but $($p.Name) was not found afterwards" }
+                    return New-KitResult $p 'failed' $from '' $det '' $sw.Elapsed.TotalSeconds
+                }
                 $to = Get-KitToolVersion -Package $p
-                $st = 'installed'
-                if ($isInst) { $st = 'updated'; if ($to -and (Get-KitVersionText $to) -eq (Get-KitVersionText $from)) { $st = 'current' } }
-                if ($p.Interactive) { $st = 'done' }
-                return New-KitResult $p $st $from "$to" '' '' $sw.Elapsed.TotalSeconds
+                if ($isInst) {
+                    if ($to) {
+                        $st = if ((Get-KitVersionText $to) -eq (Get-KitVersionText $from)) { 'current' } else { 'updated' }
+                        return New-KitResult $p $st $from "$to" '' '' $sw.Elapsed.TotalSeconds
+                    }
+                    return New-KitResult $p 'done' $from '' 'updater finished, version could not be read' '' $sw.Elapsed.TotalSeconds
+                }
+                return New-KitResult $p 'installed' $from "$to" '' '' $sw.Elapsed.TotalSeconds
             }
 
             'direct' {
@@ -3683,16 +3790,31 @@ function Invoke-KitPackage {
             }
 
             'npm' {
-                $a = @('install', '-g', $p.Ref)
+                $a = @('install', '-g', "$($p.Ref)@latest")
                 if ($DryRun) { return New-KitResult $p 'dryrun' $from '' ("npm " + ($a -join ' ') + $deNote) '' $sw.Elapsed.TotalSeconds }
-                Step 'installing with npm'
+                Step $(if ($isInst) { 'updating with npm' } else { 'installing with npm' })
                 Write-KitLog ("npm " + ($a -join ' ') + $(if ($de) { '  (de-elevated)' } else { '' }))
-                $nr = Invoke-KitChild -FilePath 'npm' -ArgumentList $a -DeElevate:$de
+                $nr = Invoke-KitChild -FilePath 'npm' -ArgumentList $a -DeElevate:$de -TimeoutSec $script:CliTimeoutSec
                 $out = @(@($nr.Out) + @($nr.Err)); $ec = $nr.Ec
                 foreach ($l in ($out | Select-Object -Last 10)) { Write-KitLog "  | $l" }
-                if ($ec -ne 0) { return New-KitResult $p 'failed' $from '' "npm exit code $ec" '' $sw.Elapsed.TotalSeconds }
-                $st = if ($isInst) { 'updated' } else { 'installed' }
-                return New-KitResult $p $st $from '' '' '' $sw.Elapsed.TotalSeconds
+                if ($ec -ne 0) {
+                    if ((Test-KitAppControlBlock -Out $out) -and (Test-KitSmartAppControl)) {
+                        return New-KitResult $p 'blocked' $from '' 'blocked by Smart App Control (Windows refused its program); use it in WSL, or turn Smart App Control off' '' $sw.Elapsed.TotalSeconds
+                    }
+                    $why = Get-KitFailLine -Out $out
+                    $det = if ($why) { "$why (exit $ec)" } else { "npm exit code $ec (see log)" }
+                    return New-KitResult $p 'failed' $from '' $det '' $sw.Elapsed.TotalSeconds
+                }
+                $npm = Get-KitNpmGlobals
+                $to = if ($npm.ContainsKey($p.Ref)) { [string]$npm[$p.Ref] } else { '' }
+                if ($isInst) {
+                    if ($to) {
+                        $st = if ((Get-KitVersionText $to) -eq (Get-KitVersionText $from)) { 'current' } else { 'updated' }
+                        return New-KitResult $p $st $from $to '' '' $sw.Elapsed.TotalSeconds
+                    }
+                    return New-KitResult $p 'done' $from '' 'npm finished, version could not be read' '' $sw.Elapsed.TotalSeconds
+                }
+                return New-KitResult $p 'installed' $from $to '' '' $sw.Elapsed.TotalSeconds
             }
 
             'builtin' {
@@ -3767,7 +3889,7 @@ Export-ModuleMember -Function Initialize-Kit, Get-KitVersion, Get-KitUpdates, Ge
     Test-KitVersionCurrent, Get-KitLatestVersion, Get-KitWingetOutcome, Invoke-KitPackage, Invoke-KitProcess, Enable-KitConsoleVt, Get-KitDesktopShortcuts, Remove-KitNewShortcuts,
     Get-KitDevFolderPath, Invoke-KitDevFolder, Get-KitDriveType, Select-KitUbuntuDistro, ConvertFrom-KitWslText, Get-KitWslDistros, Test-KitRebootNeeded,
     Get-KitDetect, Test-KitCttProfile, Get-KitPwshProfilePath, Get-KitPwshPath, Get-KitLocalPrefs, Get-KitLocalPrefsFile, Set-KitLocalPref, Get-KitAutoInstallPwsh, Get-KitAiUpdateSet,
-    Get-KitLocalSwitch, Get-KitElevateAtStart, Get-KitSessionUser, Test-KitDeElevate, Get-KitDeElevatedCommand, Invoke-KitDeElevated, Get-KitAutoPlan, Get-KitAutoExitCode,
+    Get-KitLocalSwitch, Get-KitElevateAtStart, Get-KitSessionUser, Test-KitDeElevate, Get-KitDeElevatedCommand, Invoke-KitDeElevated, Invoke-KitChild, Get-KitRemoteScriptArgs, Test-KitPackagePresent, Get-KitAutoPlan, Get-KitAutoExitCode,
     ConvertFrom-KitWingetUpgradeText, Get-KitWingetPins, Get-KitCatalogUpdateSet, Get-KitUpdateAllPlan,
     Get-KitAutoInstallEssentials, Invoke-KitEssential, Remove-KitJsonComments, ConvertFrom-KitJsoncText, ConvertTo-KitJsonPretty,
     Get-KitTerminalSettingsPath, Get-KitTerminalConfig, Resolve-KitTerminalStartDir, Merge-KitTerminalSettings, Set-KitDefaultTerminal,

@@ -2,6 +2,17 @@
 
 > Append-only. New entries on top. Don't edit old ones except to fix an error.
 
+## 2026-12-02: v2.8.8 (branch `fix/cli-updates`): CLI update hardening
+
+- Fixes the concrete CLI update bugs identified in `docs/research/cli-tool-updates-2026-12-02.md`:
+  - **Per-user rights (`NoAdmin`):** added `"NoAdmin": true` to **Antigravity CLI** (Id 57), **Hermes CLI** (Id 56), and **KiloCode CLI** (Id 47) so elevated runs stop writing `Administrators`-owned ACLs into `%LOCALAPPDATA%` / `%APPDATA%`. Added a headless/same-account fallback to `Invoke-KitChild` when `Invoke-KitDeElevated` cannot start (still refuses fallback when a different session user is signed in).
+  - **Hermes non-interactive + bounded timeouts:** changed Hermes `Update` to `hermes update --yes`, added `"ScriptArgs": "-NonInteractive"` (invoked via scriptblock with unquoted switch binding so `conhost --headless` cannot hang in `hermes setup`), added a 600 s default timeout (`$script:CliTimeoutSec`) to CLI updaters, non-interactive remote scripts and `npm` (both `Invoke-KitProcess` and `Invoke-KitDeElevated`), and taught `Get-KitFailLine` to surface timeout messages.
+  - **Script & npm result/error hardening:** `Get-KitRemoteScriptArgs` now propagates `$global:LASTEXITCODE` (and uses `irm -ErrorAction Stop`), `Invoke-KitPackage` verifies post-install/post-update `Detect`/`Exe` presence (`Test-KitPackagePresent`), reports unreadable post-update versions as `done` rather than falsely `updated`, and scans full captured output (`$script:LastOutput`) for Smart App Control blocks. `Method: 'npm'` now uses `<pkg>@latest`, checks Smart App Control + `Get-KitFailLine` on failure, and compares before/after `Get-KitNpmGlobals` versions (`current` / `updated` / `done`).
+  - **Smart App Control `/auto` fix:** `Get-KitCatalogUpdateSet` / `Get-KitUpdateAllPlan` / `Get-KitAutoPlan` skip `Unsigned` tools while SAC is enforcing (listed in `Excluded` / `/auto` `Skipped` so `/auto` no longer exits `2` on every run; still listed in Update AI tools).
+  - **Claude Code detection & WinGet upgrades:** added `Detect: "claude"` (Id 46, backed by `Test-KitClaudeCode`) so WinGet-installed `claude.exe` on PATH is detected by menus as well as the loader; switched already-installed `winget`/`msstore` packages to `winget upgrade` (`Get-KitWingetInstallArgs -Upgrade`, falling back once to `winget install` if winget reports "No installed package found").
+  - **Doc/comment drift:** aligned `docs/architecture.md` (1 h default de-elevation poll vs. task limit) and `Invoke-KitPackage`'s `-Mode` comment.
+- Tests: expanded `tools/test-core.ps1` with unit tests covering every fix (exit-code propagation, `-NonInteractive` switch binding, `Invoke-KitChild` headless vs. over-the-shoulder fallback, full-output SAC check, missing-binary/empty-version script outcomes, `npm` `@latest`/current/updated/fail-line, SAC `/auto` exclusion, `Detect: claude`, and `winget upgrade` fallback).
+
 ## 2026-12-02: catalogue update (TigerVNC, NoMachine, Hermes CLI)
 
 - Replaced **RealVNC Viewer** (Id 21, moved to `Removed`) with **TigerVNC** (Id 64, `TigerVNC.TigerVNC`, Remote access, on).
