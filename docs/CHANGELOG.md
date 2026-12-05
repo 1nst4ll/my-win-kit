@@ -2,6 +2,11 @@
 
 > Append-only. New entries on top. Don't edit old ones except to fix an error.
 
+## 2026-12-05: orphan reaper (tools only, no KitVersion bump)
+
+- Added `tools/reap-orphans.ps1` (dry run by default; `-Apply` kills the tree with `taskkill /T /F` and logs to `%LOCALAPPDATA%\my-win-kit\reaper.log`, rotated), its rules in `tools/reaper.config.json`, and `tools/register-reaper.ps1` (task "my-win-kit - orphan reaper": daily 04:30 + at logon, started through `conhost.exe --headless` so Windows Terminal as default terminal opens no empty window). A Claude Code `SessionEnd` hook starts the same task on demand.
+- Reason: Claude Code sessions left `python -m http.server`, `nohup`, Git `bash` and their `conhost` running for days after the session ended.
+
 ## 2026-12-02: v2.8.8 (branch `fix/cli-updates`): CLI update hardening
 
 - Fixes the concrete CLI update bugs identified in `docs/research/cli-tool-updates-2026-12-02.md`:

@@ -1,12 +1,13 @@
 # Status: where the kit is
 
 > **Owns:** every volatile fact (counts, dates, last merge, open bugs, what's next). Other docs link here.
-> _Last updated: 2026-12-02._
+> _Last updated: 2026-12-05._
 
 ## ▶ Resume here (current focus)
 
 _A new session can start from this line, no handover needed._
 
+- **2026-12-05 (orphan reaper, uncommitted, no KitVersion bump):** new `tools/reap-orphans.ps1` + `tools/reaper.config.json` + `tools/register-reaper.ps1`. Task "my-win-kit - orphan reaper" (daily 04:30 + at logon, hidden) and a Claude Code `SessionEnd` hook in `~/.claude/settings.json` (`schtasks /run`) run it with `-Apply`. Tested dry run + real kill of a dummy `nohup python -m http.server`. See architecture.md "Orphan reaper". Not yet through CI lint on a branch.
 - **Kit v2.8.8 is live (2026-12-02):** Merged `fix/cli-updates` into `main` with Daniel's go ("merge and close the session"); all lint and test suites green on PowerShell 7 and 5.1. Fixed all CLI update bugs from `docs/research/cli-tool-updates-2026-12-02.md`: added `NoAdmin: true` to Antigravity CLI (57), Hermes CLI (56), and KiloCode CLI (47) + `Invoke-KitChild` headless/same-account fallback; changed Hermes to `hermes update --yes` + `ScriptArgs: "-NonInteractive"` + 600 s timeouts on CLI/script/npm runs; hardened `script` (`$global:LASTEXITCODE` propagation, `Test-KitPackagePresent` check, unreadable version -> `done`, full-output SAC check) and `npm` (`@latest`, version diff, `Get-KitFailLine`, SAC check); skipped SAC-blocked `Unsigned` tools in Update everything / `/auto` (no permanent exit `2`); added `Detect: "claude"` (46) to match loader detection; switched installed `winget`/`msstore` updates to `winget upgrade` (with install fallback on unmatched ARP/Appx). See CHANGELOG.
 - **2026-12-02 (config + research):** Replaced RealVNC Viewer (Id 21 → `Removed`) with **TigerVNC** (Id 64, `TigerVNC.TigerVNC`, on), added **NoMachine** (Id 65, `NoMachine.NoMachine`, off) in Remote access, renamed Id 56 to **Hermes CLI** (next free Id = 66). Saved deep CLI update research in `docs/research/cli-tool-updates-2026-12-02.md`.
 - **Next (agreed order, 2026-11-27):** 1. Daniel runs `install-online.cmd` on the main PC (Start menu + Desktop icon)

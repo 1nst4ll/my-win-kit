@@ -1,0 +1,14 @@
+{
+  "_comment": "Rules for tools/reap-orphans.ps1. Case-insensitive; regex where noted. Deny always wins over allow.",
+  "claudeNames": ["claude.exe"],
+  "candidateNames": ["bash.exe", "sh.exe", "nohup.exe", "sleep.exe", "python.exe", "pythonw.exe", "node.exe", "pwsh.exe", "powershell.exe", "cmd.exe", "conhost.exe"],
+  "keepIfAncestorName": ["svchost.exe", "services.exe", "taskeng.exe", "taskhostw.exe", "explorer.exe", "WindowsTerminal.exe", "OpenConsole.exe", "wt.exe", "Code.exe", "Cursor.exe", "sshd.exe", "winlogon.exe", "userinit.exe", "GoogleDriveFS.exe", "Bitwarden.exe"],
+  "denyNames": ["claude.exe", "WindowsTerminal.exe", "OpenConsole.exe", "wt.exe", "explorer.exe", "svchost.exe", "GoogleDriveFS.exe", "Bitwarden.exe", "chrome.exe", "msedge.exe", "firefox.exe", "Code.exe", "Cursor.exe", "sshd.exe", "tailscaled.exe", "tailscale-ipn.exe"],
+  "denyCommandLineRegex": ["bitwarden", "chrome-extension://", "moz-extension://", "native-messaging", "nativeMessaging", "GoogleDriveFS", "agentjulia", "Windows\\\\System32", "reap-orphans"],
+  "claudeMarkerRegex": ["shell-snapshots", "__CLAUDE_MARK_PATH", "[/\\\\]\\.claude[/\\\\]", "CLAUDECODE"],
+  "devServerRegex": ["http\\.server", "serve\\.py", "\\bvite\\b", "next\\s+dev", "next-server", "(npm|pnpm|yarn|bun)(\\.cmd)?\\s+(run\\s+)?(dev|start|serve|watch)", "live-server", "http-server", "browser-sync", "nodemon", "\\bflask\\s+run", "uvicorn", "\\bmcp\\b", "modelcontextprotocol", "context7", "recv\\.py", "gi\\.sh", "json-server", "storybook"],
+  "minAgeMinutesClaudeLeftover": 5,
+  "minAgeHoursDevServer": 6,
+  "minAgeHoursGitShell": 1,
+  "logMaxKB": 256
+}

@@ -33,6 +33,7 @@ assets/my-win-kit.ico              # the kit icon (drawn by tools/build-icon.ps1
 win11-tweaks.ps1                   # registry tweaks menu (launched from both menus or on its own)
 install-online.cmd                 # the online installer (downloads the kit from GitHub, adds the shortcuts)
 tools/lint.ps1  tools/test-core.ps1  tools/smoke-tui.ps1  tools/smoke-loader.ps1
+tools/reap-orphans.ps1  tools/reaper.config.json  tools/register-reaper.ps1   # orphan reaper (not part of the self-updating kit)
 PSScriptAnalyzerSettings.psd1
 .github/workflows/lint.yml         # quality gate only
 docs/
@@ -701,6 +702,27 @@ themselves]`. `-TestInput "a;b;c"` feeds answers (tests).
   Check, Revert`. The menu's `'1','2','3','4'` switch case is hard-coded.
 - `Show-Menu` runs each fix's `Check` live to show ON/OFF. `Invoke-Toggle` runs `Apply` or `Revert`, and
   refuses HKLM fixes when not elevated. `A`/`R` = all on/off. `Q` offers a reboot if needed.
+
+## Orphan reaper
+
+`tools/reap-orphans.ps1` finds leftovers of Claude Code sessions and old dev servers (Git bash/sh/nohup/sleep, python,
+node, pwsh, cmd, empty conhost). It snapshots `Win32_Process` once and walks each candidate's parent chain. A chain is
+broken when a parent PID is not running or was reused by a process created after the child. A candidate is reaped only
+when its chain is broken, no ancestor is protected, it has no visible window, it belongs to this user and session, and
+its tree holds nothing protected. Reasons: Claude/nohup marker in the chain (older than 5 min), command line matches a
+dev-server/MCP pattern (older than 6 h, `-DevServerMinAgeHours`), Git shell older than 1 h, conhost with no clients.
+Protected: `claude.exe`, Terminal, explorer, svchost (Task Scheduler jobs), IDEs, browser/Bitwarden/Drive hosts, the
+script's own ancestry. All name lists and regexes live in `tools/reaper.config.json` (deny wins).
+
+Default is a dry run (table: PID, name, age, reason, command line). `-Apply` kills with `taskkill /PID n /T /F` and
+appends to `%LOCALAPPDATA%\my-win-kit\reaper.log` (rotated to `.1` at 256 KB). `-DelaySeconds` waits before the scan
+so an ending `claude.exe` is gone first. Triggers: task "my-win-kit - orphan reaper" (`tools/register-reaper.ps1`; daily
+04:30 and at logon, hidden through `conhost.exe --headless`) and a Claude Code `SessionEnd` hook in the user's
+`settings.json` that runs `schtasks /run /tn "my-win-kit - orphan reaper"` (shell `powershell`, timeout 10 s, returns at
+once; SessionEnd hooks have a 1.5 s default budget, so the work runs in the task, detached from Claude).
+
+Scheduled tasks never use `-WindowStyle Hidden` alone: with Windows Terminal as the default terminal that still opens an
+empty Terminal window. `conhost.exe --headless <exe> ...` opens none.
 
 ## Tests and CI
 
