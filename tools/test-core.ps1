@@ -443,6 +443,65 @@ $r = Merge-KitTerminalSettings -Path $legacy -Desired $desired
 $d = ConvertFrom-KitJsoncText ([IO.File]::ReadAllText($legacy))
 Check ($r.Status -eq 'done' -and @($d['profiles']['list']).Count -eq 3 -and $d['profiles']['defaults'] -is [System.Collections.IDictionary]) 'old-style profiles list: wrapped into { defaults, list }, entries kept'
 
+Write-Host 'essentials: per-machine Terminal layout (hash match, scratch files only):'
+$jUuid = '11111111-2222-3333-4444-555555555555'; $jSer = 'TESTSERIAL001'  # made up; the real PC's ids are never in this repo
+$julia = '{9c2e6f14-5a3b-4d87-b1e0-7f4a2d8c6b19}'; $bern = '{3e8f5a21-7c4d-4b9e-a6f2-8d1b0c9e4a57}'; $kitWin = '{ded1ec90-a0a0-40b1-aaa0-dc04bef6d4b0}'; $psGuid = '{61c54bbd-c2b6-5e91-9fa0-1c2d3e4f5a6b}'
+$mid = Get-KitMachineIds -FromParams -Uuid $jUuid -Serial $jSer
+Check ($mid.UuidSha256 -match '^[0-9a-f]{64}$' -and $mid.UuidSha256 -eq (Get-KitMachineIds -FromParams -Uuid ($jUuid.ToLower() + ' ') -Serial $jSer).UuidSha256) 'machine ids: SHA-256 of the upper-cased UUID (case and spaces do not matter)'
+$ff = Get-KitMachineIds -FromParams -Uuid 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF' -Serial $jSer
+Check (-not $ff.UuidSha256 -and $ff.SerialSha256 -eq $mid.SerialSha256) 'machine ids: an all-F UUID is not used, the serial hash is'
+$tj = [IO.File]::ReadAllText((Join-Path $root 'config\terminal.json'))
+$rawU = ''; $rawS = ''; try { $cp = Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction Stop; $rawU = [string]$cp.UUID; $rawS = [string]$cp.IdentifyingNumber } catch {}
+$rawOk = $true; foreach ($rv in @($rawU, $rawS, $env:COMPUTERNAME)) { if ($rv -and $rv.Length -ge 4 -and $tj.IndexOf($rv, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $rawOk = $false } }
+Check ($rawOk -and -not ($tj -match '[^\x00-\x7F]')) 'config/terminal.json: this PC''s raw UUID, serial and host name are not in the public file (checked at run time), ASCII only'
+$allHex = $true; foreach ($mm in @($desired['machines'])) { foreach ($hv in @($mm['match']['uuidSha256'], $mm['match']['serialSha256'])) { if ($hv -and "$hv" -cnotmatch '^[0-9a-f]{64}$') { $allHex = $false } } }
+Check ($allHex -and @($desired['machines']).Count -ge 1) 'config/terminal.json: every machine match value is a 64-hex SHA-256'
+# test-only machine entry: the real entry's layout, matched by the made-up ids above
+$tdesired = ConvertFrom-KitJsonText $tj
+$tdesired['machines'][0]['match'] = [ordered]@{ uuidSha256 = $mid.UuidSha256; serialSha256 = $mid.SerialSha256 }
+$rd = Resolve-KitTerminalMachine -Desired $tdesired -Ids $mid
+$rl = @($rd['profiles'])
+Check ($rl.Count -eq 2 -and $rl[0]['name'] -eq 'Agent Julia' -and $rl[1]['name'] -eq 'Agent Bernard' -and $rd['defaultProfile'] -eq $julia -and @($rd['removeProfiles']).Count -eq 2) 'matched machine: Agent Julia + Agent Bernard first, Claude Code + my-win-kit dropped, default = Agent Julia'
+$serMatch = Resolve-KitTerminalMachine -Desired $tdesired -Ids $ff
+Check ($serMatch['defaultProfile'] -eq $julia) 'matched by the serial hash when the UUID is unusable'
+$other = Get-KitMachineIds -FromParams -Uuid '00000000-1111-2222-3333-444444444444' -Serial 'OTHER'
+$od = Resolve-KitTerminalMachine -Desired $tdesired -Ids $other
+Check ([object]::ReferenceEquals($od, $tdesired) -and $od['defaultProfile'] -eq $claudeGuid -and -not $od.Contains('removeProfiles')) 'unmatched machine: the desired settings come back unchanged'
+Check ((Resolve-KitTerminalMachine -Desired $tdesired -Ids (Get-KitMachineIds -FromParams -Uuid '' -Serial ''))['defaultProfile'] -eq $claudeGuid) 'no ids readable: unchanged'
+# merge into this PC's hand-made layout (copy shaped like the real settings.json)
+$hand = [ordered]@{ defaultProfile = $julia; profiles = [ordered]@{ defaults = [ordered]@{}; list = @(
+    [ordered]@{ guid = $julia; name = 'Agent Julia'; commandline = 'pwsh.exe -NoExit -Command claude'; icon = ([string][char]0xD83E + [char]0xDD16); startingDirectory = 'C:\dev\github\agentjulia' },
+    [ordered]@{ guid = $bern; name = 'Agent Bernard'; commandline = 'pwsh.exe -NoExit -Command claude'; icon = ([string][char]0xD83E + [char]0xDD16); startingDirectory = 'C:\dev\github\agentbernard' },
+    [ordered]@{ guid = $psGuid; name = 'PowerShell' },
+    [ordered]@{ guid = $claudeGuid; name = 'Claude Code' },
+    [ordered]@{ guid = $kitWin; name = 'my-win-kit' }) } }
+$fm = Join-Path $wt 'machine\settings.json'
+New-Item -ItemType Directory -Path (Split-Path $fm) -Force | Out-Null
+[IO.File]::WriteAllText($fm, (ConvertTo-KitJsonPretty $hand))
+$r = Merge-KitTerminalSettings -Path $fm -Desired $rd -StartingDirectory 'C:\dev\github'
+$dm = ConvertFrom-KitJsoncText ([IO.File]::ReadAllText($fm)); $ml = @($dm['profiles']['list'])
+Check ($r.Status -eq 'done' -and (@($ml | ForEach-Object { $_['name'] }) -join ',') -eq 'Agent Julia,Agent Bernard,PowerShell' -and $dm['defaultProfile'] -eq $julia) "machine merge: order Agent Julia, Agent Bernard, PowerShell; Claude Code + my-win-kit removed; default Agent Julia ($($r.Detail))"
+Check ($ml[0]['startingDirectory'] -eq 'C:\dev\github\agentjulia' -and $ml[1]['startingDirectory'] -eq 'C:\dev\github\agentbernard' -and -not ([IO.File]::ReadAllText($fm) -match 'startingSubfolder') -and $dm['profiles']['defaults']['font']['face'] -eq 'CaskaydiaCove Nerd Font Mono' -and @($dm['keybindings']).Count -eq 3) 'machine merge: profile folders = dev folder + subfolder, globals/defaults/key bindings still applied'
+$r = Merge-KitTerminalSettings -Path $fm -Desired $rd -StartingDirectory 'C:\dev\github'
+Check ($r.Status -eq 'current') 'machine merge: second run changes nothing'
+# a fresh install of the same hardware: layout is created on top
+$fn = Join-Path $wt 'machine-fresh\settings.json'
+$r = Merge-KitTerminalSettings -Path $fn -Desired $rd -StartingDirectory 'C:\dev\github'
+$dn = ConvertFrom-KitJsoncText ([IO.File]::ReadAllText($fn))
+Check ((@(@($dn['profiles']['list']) | ForEach-Object { $_['name'] }) -join ',') -eq 'Agent Julia,Agent Bernard' -and $dn['defaultProfile'] -eq $julia) 'machine merge on a fresh file: Agent Julia, Agent Bernard, default Agent Julia'
+# any other PC: exactly today's result
+$fo = Join-Path $wt 'machine-other\settings.json'
+$r = Merge-KitTerminalSettings -Path $fo -Desired $od -StartingDirectory 'C:\dev\git'
+$fo2 = Join-Path $wt 'machine-plain\settings.json'
+$desiredPlain = ConvertFrom-KitJsonText $tj; $desiredPlain.Remove('machines')
+$r2 = Merge-KitTerminalSettings -Path $fo2 -Desired $desiredPlain -StartingDirectory 'C:\dev\git'
+Check ([IO.File]::ReadAllText($fo) -eq [IO.File]::ReadAllText($fo2) -and (ConvertFrom-KitJsoncText ([IO.File]::ReadAllText($fo)))['defaultProfile'] -eq $claudeGuid) 'unmatched machine: settings.json identical to the result without any machines section'
+# validator
+$vbad = ConvertFrom-KitJsonText $tj; $vbad['machines'][0]['match']['uuidSha256'] = $jUuid
+$vthrew = $false; try { & (Get-Module core) { param($n, $d) Test-KitConfigDoc $n $d } 'terminal.json' $vbad | Out-Null } catch { $vthrew = $true }
+Check $vthrew 'validator: a raw id instead of a SHA-256 hash is refused'
+$vok = $true; try { & (Get-Module core) { param($n, $d) Test-KitConfigDoc $n $d } 'terminal.json' $desired | Out-Null } catch { $vok = $false }
+Check $vok 'validator: config/terminal.json passes'
 Write-Host 'essentials: Terminal starting folder:'
 $od = Join-Path $wt 'od'
 $env:MYWINKIT_TEST_OD = $od

@@ -24,7 +24,7 @@
 
 Set-StrictMode -Version 2.0
 
-$script:KitVersion  = '2.8.8'   # bump with user-visible changes (shown in the menu banner)
+$script:KitVersion  = '2.8.9'   # bump with user-visible changes (shown in the menu banner)
 $script:KitRoot     = $null
 $script:BaseData    = $null
 $script:Catalog     = @()
@@ -195,6 +195,18 @@ function Test-KitConfigDoc([string]$Name, $Doc) {
         if (@($Doc['Packages']).Count -lt 1) { throw 'catalog.json has no packages' }
     }
     if ($Name -eq 'terminal.json' -and -not $Doc['defaultProfile']) { throw 'terminal.json needs defaultProfile' }
+    if ($Name -eq 'terminal.json' -and $Doc.Contains('machines')) {
+        foreach ($m in @($Doc['machines'])) {
+            if ($m -isnot [System.Collections.IDictionary]) { throw 'terminal.json machines: each entry must be an object' }
+            if (-not "$($m['label'])") { throw 'terminal.json machines: each entry needs a label' }
+            $mt = $m['match']
+            if ($mt -isnot [System.Collections.IDictionary]) { throw "terminal.json machines '$($m['label'])': needs match" }
+            $hs = @($mt['uuidSha256']) + @($mt['serialSha256']) | Where-Object { $_ }
+            if (-not @($hs).Count) { throw "terminal.json machines '$($m['label'])': match needs uuidSha256 or serialSha256" }
+            foreach ($h in @($hs)) { if ("$h" -cnotmatch '^[0-9a-f]{64}$') { throw "terminal.json machines '$($m['label'])': hashes are 64 lowercase hex characters (SHA-256), never raw ids" } }
+            foreach ($pr in @($m['profiles'])) { if ($pr -isnot [System.Collections.IDictionary] -or -not $pr['guid']) { throw "terminal.json machines '$($m['label'])': every profile needs a guid" } }
+        }
+    }
     if ($Name -eq 'tailnet.json') {
         # a wide-open range would expose SSH/RDP: a bad copy on GitHub falls back to the cache / bundled copy
         $al = @($Doc['allowFrom'] | Where-Object { "$_" })
@@ -2498,6 +2510,71 @@ function Resolve-KitTerminalStartDir {
     return @{ Path = '%USERPROFILE%'; Source = 'home'; Created = $false }
 }
 
+function Get-KitSha256Hex {
+    <# Lower-case hex SHA-256 of the trimmed, upper-cased text (5.1-safe). #>
+    param([string]$Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $b = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([string]$Text).Trim().ToUpperInvariant())) } finally { $sha.Dispose() }
+    return (($b | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function Get-KitMachineIds {
+    <#
+    Hardware identity of this PC for per-machine settings: SHA-256 hashes (never
+    the raw ids) of the SMBIOS UUID and of the product serial
+    (Win32_ComputerSystemProduct). Survives a Windows reinstall and a rename.
+    A UUID that is all F or all 0 (boards that do not report one) is not usable:
+    UuidSha256 stays empty and the serial hash is the key. Never throws.
+    -Uuid / -Serial: tests supply the raw values instead of reading the PC.
+    #>
+    param([string]$Uuid, [string]$Serial, [switch]$FromParams)
+    if (-not $FromParams) {
+        try { $p = Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction Stop; $Uuid = [string]$p.UUID; $Serial = [string]$p.IdentifyingNumber } catch { $Uuid = ''; $Serial = '' }
+    }
+    $u = ([string]$Uuid).Trim().ToUpperInvariant(); $sn = ([string]$Serial).Trim().ToUpperInvariant()
+    $uHash = ''; $sHash = ''
+    if ($u -and $u -notmatch '^[F0\-]+$') { $uHash = Get-KitSha256Hex $u }
+    if ($sn -and $sn -notmatch '^(0+|TO BE FILLED BY O\.E\.M\.|DEFAULT STRING|SYSTEM SERIAL NUMBER|NONE|N/A)$') { $sHash = Get-KitSha256Hex $sn }
+    return @{ UuidSha256 = $uHash; SerialSha256 = $sHash }
+}
+
+function Resolve-KitTerminalMachine {
+    <#
+    Apply the per-machine override of config/terminal.json (machines[]) to the
+    desired settings. Returns a copy of $Desired: the first matching machine's
+    profiles go on top (in order), its removeProfiles guids are taken out of
+    the kit profiles and listed in removeProfiles (Merge removes them from the
+    PC's list too), its defaultProfile replaces the default. No match = the
+    same document unchanged (no machines / removeProfiles keys added).
+    Match: the UUID hash when the PC reports a usable UUID, else the serial hash.
+    #>
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Desired, [Parameter(Mandatory)][System.Collections.IDictionary]$Ids)
+    $hit = $null
+    foreach ($m in @($Desired['machines'])) {
+        if ($m -isnot [System.Collections.IDictionary] -or $m['match'] -isnot [System.Collections.IDictionary]) { continue }
+        $mt = $m['match']
+        if ($Ids['UuidSha256']) { if ("$($mt['uuidSha256'])" -and "$($mt['uuidSha256'])" -eq $Ids['UuidSha256']) { $hit = $m; break } }
+        elseif ($Ids['SerialSha256'] -and "$($mt['serialSha256'])" -eq $Ids['SerialSha256']) { $hit = $m; break }
+    }
+    if (-not $hit) { return $Desired }
+    $out = Copy-KitJsonValue $Desired
+    $rm = @(@($hit['removeProfiles']) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    $profiles = New-Object System.Collections.ArrayList
+    foreach ($p in @($hit['profiles'])) { if ($p -is [System.Collections.IDictionary]) { [void]$profiles.Add((Copy-KitJsonValue $p)) } }
+    $mine = @($profiles | ForEach-Object { ([string]$_['guid']).ToLowerInvariant() })
+    foreach ($p in @($out['profiles'])) {
+        if ($p -isnot [System.Collections.IDictionary]) { continue }
+        $g = ([string]$p['guid']).ToLowerInvariant()
+        if ($rm -contains $g -or $mine -contains $g) { continue }
+        [void]$profiles.Add($p)
+    }
+    $out['profiles'] = @($profiles.ToArray())
+    $out['removeProfiles'] = @(@($hit['removeProfiles']) | Where-Object { $_ })
+    if ($hit['defaultProfile']) { $out['defaultProfile'] = [string]$hit['defaultProfile'] }
+    $out['machineLabel'] = [string]$hit['label']
+    return $out
+}
+
 function Merge-KitTerminalSettings {
     <#
     .SYNOPSIS
@@ -2561,10 +2638,21 @@ function Merge-KitTerminalSettings {
         $want = Copy-KitJsonValue $want0
         # kit-managed profiles start in the same folder, even when the PC's copy carries its own
         if ($StartingDirectory) { $want['startingDirectory'] = $StartingDirectory }
+        # startingSubfolder = a folder inside the kit dev folder (per-machine profiles); never written to settings.json
+        if ($want.Contains('startingSubfolder')) {
+            if ($StartingDirectory -and "$($want['startingSubfolder'])") { $want['startingDirectory'] = (Join-Path $StartingDirectory ([string]$want['startingSubfolder'])) }
+            $want.Remove('startingSubfolder')
+        }
         $hit = $null
         foreach ($x in $list) { if ($x -is [System.Collections.IDictionary] -and ([string]$x['guid']) -eq ([string]$want['guid'])) { $hit = $x; break } }
         if ($hit) { Merge-KitJsonInto -Target $hit -Source $want -Prefix "profile '$($want['name'])'" -Changes $changes }
         else { [void]$list.Insert([Math]::Min($ins, $list.Count), (Copy-KitJsonValue $want)); $ins++; $changes.Add("profile '$($want['name'])' added") }
+    }
+    # per-machine removals (Resolve-KitTerminalMachine): profiles that must not be on this PC
+    foreach ($rg in @($Desired['removeProfiles'])) {
+        if (-not $rg) { continue }
+        $gone = @($list | Where-Object { $_ -is [System.Collections.IDictionary] -and ([string]$_['guid']).ToLowerInvariant() -eq ([string]$rg).ToLowerInvariant() })
+        foreach ($x in $gone) { $list.Remove($x); $changes.Add("profile '$($x['name'])' removed") }
     }
     $prof['list'] = @($list.ToArray())
     # default profile
@@ -2876,6 +2964,8 @@ function Invoke-KitEssential {
                 $sd = $cfg['startingDirectory']; $prefer = 'dev-folder'
                 if ($sd -is [System.Collections.IDictionary] -and $sd['prefer']) { $prefer = [string]$sd['prefer'] }
                 $start = Resolve-KitTerminalStartDir -Prefer $prefer -DryRun:$DryRun
+                $cfg = Resolve-KitTerminalMachine -Desired $cfg -Ids (Get-KitMachineIds)
+                if ($cfg.Contains('machineLabel')) { Write-KitRunLog "essentials: Terminal per-machine layout '$($cfg['machineLabel'])'" }
                 $m = Merge-KitTerminalSettings -Path (Get-KitTerminalSettingsPath) -Desired $cfg -StartingDirectory $start.Path -NoFont:(-not (Test-KitNerdFont)) -NoDefaultProfile:(-not $PwshPresent) -DryRun:$DryRun
                 $r = @{ Status = $m.Status; Detail = $m.Detail }
                 if ($m.Backup) { $r.Detail += " (backup: $($m.Backup))" }
@@ -3892,7 +3982,7 @@ Export-ModuleMember -Function Initialize-Kit, Get-KitVersion, Get-KitUpdates, Ge
     Get-KitLocalSwitch, Get-KitElevateAtStart, Get-KitSessionUser, Test-KitDeElevate, Get-KitDeElevatedCommand, Invoke-KitDeElevated, Invoke-KitChild, Get-KitRemoteScriptArgs, Test-KitPackagePresent, Get-KitAutoPlan, Get-KitAutoExitCode,
     ConvertFrom-KitWingetUpgradeText, Get-KitWingetPins, Get-KitCatalogUpdateSet, Get-KitUpdateAllPlan,
     Get-KitAutoInstallEssentials, Invoke-KitEssential, Remove-KitJsonComments, ConvertFrom-KitJsoncText, ConvertTo-KitJsonPretty,
-    Get-KitTerminalSettingsPath, Get-KitTerminalConfig, Resolve-KitTerminalStartDir, Merge-KitTerminalSettings, Set-KitDefaultTerminal,
+    Get-KitTerminalSettingsPath, Get-KitTerminalConfig, Resolve-KitTerminalStartDir, Merge-KitTerminalSettings, Get-KitMachineIds, Resolve-KitTerminalMachine, Set-KitDefaultTerminal,
     Test-KitNerdFont, Get-KitNerdFontRelease, Get-KitSha256FromList, Get-KitFileSha256, ConvertTo-KitFontRegName, Install-KitNerdFont,
     Test-KitClaudeCode, Install-KitClaudeCode,
     Get-KitWingetInstallArgs, Get-KitWingetResult, Get-KitInstallFolder, Get-KitBlockingProcesses, Get-KitInUse, Test-KitSmartAppControl, Test-KitAppControlBlock,

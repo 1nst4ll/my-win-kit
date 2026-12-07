@@ -2,6 +2,12 @@
 
 > Append-only. New entries on top. Don't edit old ones except to fix an error.
 
+## 2026-12-07: v2.8.9 (branch `terminal-machine-override`): per-machine Terminal layout
+
+- `config/terminal.json` gets a `machines` array: an entry matched by the SHA-256 of the SMBIOS UUID (serial hash as fallback) puts its own profiles on top, removes listed profiles and sets its own default profile. First entry: Daniel's Lenovo 21SR007EUS (Agent Julia and Agent Bernard profiles, Claude Code and my-win-kit profiles removed, default Agent Julia). Every other PC gets exactly the old result.
+- New in `src/core.psm1`: `Get-KitMachineIds`, `Get-KitSha256Hex`, `Resolve-KitTerminalMachine`; `Merge-KitTerminalSettings` handles `removeProfiles` and per-profile `startingSubfolder`; `Test-KitConfigDoc` validates `machines` (hashes only, never raw ids; the repo is public).
+- Tests: `tools/test-core.ps1` (match, serial fallback, unmatched = unchanged, merge on a copy of a hand-made layout, validator).
+
 ## 2026-12-05: orphan reaper (tools only, no KitVersion bump)
 
 - Added `tools/reap-orphans.ps1` (dry run by default; `-Apply` kills the tree with `taskkill /T /F` and logs to `%LOCALAPPDATA%\my-win-kit\reaper.log`, rotated), its rules in `tools/reaper.config.json`, and `tools/register-reaper.ps1` (task "my-win-kit - orphan reaper": daily 04:30 + at logon, started through `conhost.exe --headless` so Windows Terminal as default terminal opens no empty window). A Claude Code `SessionEnd` hook starts the same task on demand.

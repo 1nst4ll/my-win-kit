@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_about": "Windows Terminal settings the loader applies at every start (essentials step, setting autoInstallEssentials). Merged into the PC's own settings.json after a backup: globals, profileDefaults (= profiles.defaults), the profiles here (matched by guid), defaultProfile and the key bindings (matched by id or keys) are set; everything else there is kept (other profiles, schemes, actions). Every tab (and every kit profile) starts in the kit's dev folder (prefer dev-folder: an existing D:\\dev\\github, C:\\dev\\github, D:\\dev\\git or C:\\dev\\git, else a new D:\\dev\\github or C:\\dev\\github). The font is set once CaskaydiaCove Nerd Font is installed. Field reference: docs/architecture.md#windows-terminal-settings",
+  "_about": "Windows Terminal settings the loader applies at every start (essentials step, setting autoInstallEssentials). Merged into the PC's own settings.json after a backup: globals, profileDefaults (= profiles.defaults), the profiles here (matched by guid), defaultProfile and the key bindings (matched by id or keys) are set; everything else there is kept (other profiles, schemes, actions). Every tab (and every kit profile) starts in the kit's dev folder (prefer dev-folder: an existing D:\\dev\\github, C:\\dev\\github, D:\\dev\\git or C:\\dev\\git, else a new D:\\dev\\github or C:\\dev\\github). The font is set once CaskaydiaCove Nerd Font is installed. machines = per-PC overrides matched by SHA-256 of the SMBIOS UUID (hashes only, this repo is public). Field reference: docs/architecture.md#windows-terminal-settings",
   "startingDirectory": { "prefer": "dev-folder" },
   "defaultProfile": "{b7a91c2d-4e83-4f6a-9d25-1c3f8ae60b74}",
   "globals": { "copyFormatting": "none", "copyOnSelect": false, "useAcrylicInTabRow": true, "newTabMenu": [{ "type": "remainingProfiles" }] },
@@ -13,6 +13,9 @@
   "profiles": [
     { "guid": "{b7a91c2d-4e83-4f6a-9d25-1c3f8ae60b74}", "name": "Claude Code", "commandline": "pwsh.exe -NoExit -Command claude", "icon": "\ud83e\udd16", "hidden": false },
     { "guid": "{ded1ec90-a0a0-40b1-aaa0-dc04bef6d4b0}", "name": "my-win-kit", "commandline": "cmd.exe /d /c if exist \"%LOCALAPPDATA%\\my-win-kit\\launch.ps1\" (powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%LOCALAPPDATA%\\my-win-kit\\launch.ps1\") else (echo my-win-kit: start the kit once with its installer, then this profile works & pause)", "hidden": false }
+  ],
+  "machines": [
+    { "label": "Lenovo 21SR007EUS, Intel Core Ultra 7 255H, 64 GB", "match": { "uuidSha256": "3c0628d206a9db68975415bec8b2c0bcc669c076ba34caffd6091c98d58b2368", "serialSha256": "6f162d8f0374633b435e2e04e1a4306b5dcc8ae8dc2dc882fb8f8da6e624c7d2" }, "defaultProfile": "{9c2e6f14-5a3b-4d87-b1e0-7f4a2d8c6b19}", "removeProfiles": ["{b7a91c2d-4e83-4f6a-9d25-1c3f8ae60b74}", "{ded1ec90-a0a0-40b1-aaa0-dc04bef6d4b0}"], "profiles": [{ "guid": "{9c2e6f14-5a3b-4d87-b1e0-7f4a2d8c6b19}", "name": "Agent Julia", "commandline": "pwsh.exe -NoExit -Command claude", "icon": "\ud83e\udd16", "hidden": false, "startingSubfolder": "agentjulia" }, { "guid": "{3e8f5a21-7c4d-4b9e-a6f2-8d1b0c9e4a57}", "name": "Agent Bernard", "commandline": "pwsh.exe -NoExit -Command claude", "icon": "\ud83e\udd16", "hidden": false, "startingSubfolder": "agentbernard" }] }
   ],
   "keybindings": [
     { "id": "Terminal.CopyToClipboard", "keys": "ctrl+c" },

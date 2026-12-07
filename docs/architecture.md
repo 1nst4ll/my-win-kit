@@ -554,7 +554,7 @@ menus refresh the cache from GitHub at each start; `Get-KitTerminalConfig`). Fie
 or C:, else a new `D:\dev\github` or `C:\dev\github`, created; or a folder, environment variables allowed, used when it exists, else the dev folder;
 `Resolve-KitTerminalStartDir`), `defaultProfile` (guid), `globals`
 (top-level Terminal settings), `profileDefaults` (= `profiles.defaults`), `profiles` (matched by `guid`) and
-`keybindings` (`{ id, keys }`). Public repo: no user names, host names or personal paths (`test-config.ps1` checks).
+`keybindings` (`{ id, keys }`) and `machines` (per-PC override, below). Public repo: no user names, host names or personal paths (`test-config.ps1` checks).
 
 `Merge-KitTerminalSettings` applies it to `Get-KitTerminalSettingsPath` (the package's
 `%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json`, or the unpackaged
@@ -582,6 +582,19 @@ or C:, else a new `D:\dev\github` or `C:\dev\github`, created; or a folder, envi
 - `-NoFont` leaves the font face out while CaskaydiaCove Nerd Font is missing (Terminal would warn on every start;
   it is added at the next start after the font is in); `-NoDefaultProfile` keeps the PC's default profile while
   PowerShell 7 is missing (the Claude Code profile runs `pwsh.exe`).
+
+- **Per-machine override (`machines`):** one PC can get its own profile layout; every other PC keeps the result
+  above unchanged. Each entry has a `label` (model, CPU, RAM; no serials), `match` (`uuidSha256`, optional
+  `serialSha256`), `profiles` (put on top in this order; a profile may carry `startingSubfolder`, a folder inside the
+  dev folder, which becomes its `startingDirectory`), `removeProfiles` (guids taken out of the kit profiles and out of
+  the PC's list) and `defaultProfile`. Identity is hardware, not host or user name, so it survives a Windows
+  reinstall: `Get-KitMachineIds` reads `Win32_ComputerSystemProduct` (`Get-CimInstance`, 5.1-safe) and returns the
+  SHA-256 (lower-case hex of the upper-cased, trimmed text) of the SMBIOS UUID and of the product serial. The UUID
+  hash is the key; the serial hash is used only when the board reports no usable UUID (all F or all 0).
+  The repo is public, so only hashes are stored (the validator refuses anything that is not 64 lower-case hex).
+  `Resolve-KitTerminalMachine` returns the desired settings with the first matching entry applied (no match = the
+  same document), then `Merge-KitTerminalSettings` runs as usual. Add a PC: run `Get-KitMachineIds` in the module
+  and paste the two hashes into a new entry. The match is written to the run log.
 
 ### Catalog fields
 
