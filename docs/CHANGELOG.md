@@ -2,6 +2,12 @@
 
 > Append-only. New entries on top. Don't edit old ones except to fix an error.
 
+## 2026-12-21: memory guard (tools only, no KitVersion bump)
+
+- Added `tools/memory-guard.ps1`, its rules `tools/memory-guard.config.json` and `tools/register-memory-guard.ps1` (task "my-win-kit - memory guard"): a resident process that kills the largest runaway script when free memory runs low.
+- Reason: a test script stuck in an endless loop used up all memory on the Lenovo and took the display down (about 25 GB per minute per worker, two workers). A once-a-minute task would be too slow.
+- Tested: dummy process (dry run, then real kill; the protected voice worker was larger and stayed), a real runaway loop caught less than 1 GB past the limit, reinstall, second start and restart after a kill = always exactly one guard. Not tested: a PC that is already out of memory.
+
 ## 2026-12-07: v2.8.9 (branch `terminal-machine-override`): per-machine Terminal layout
 
 - `config/terminal.json` gets a `machines` array: an entry matched by the SHA-256 of the SMBIOS UUID (serial hash as fallback) puts its own profiles on top, removes listed profiles and sets its own default profile. First entry: Daniel's Lenovo 21SR007EUS (Agent Julia and Agent Bernard profiles, Claude Code and my-win-kit profiles removed, default Agent Julia). Every other PC gets exactly the old result.

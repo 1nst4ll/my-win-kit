@@ -34,6 +34,7 @@ win11-tweaks.ps1                   # registry tweaks menu (launched from both me
 install-online.cmd                 # the online installer (downloads the kit from GitHub, adds the shortcuts)
 tools/lint.ps1  tools/test-core.ps1  tools/smoke-tui.ps1  tools/smoke-loader.ps1
 tools/reap-orphans.ps1  tools/reaper.config.json  tools/register-reaper.ps1   # orphan reaper (not part of the self-updating kit)
+tools/memory-guard.ps1  tools/memory-guard.config.json  tools/register-memory-guard.ps1   # memory guard (not part of the self-updating kit)
 PSScriptAnalyzerSettings.psd1
 .github/workflows/lint.yml         # quality gate only
 docs/
@@ -736,6 +737,19 @@ once; SessionEnd hooks have a 1.5 s default budget, so the work runs in the task
 
 Scheduled tasks never use `-WindowStyle Hidden` alone: with Windows Terminal as the default terminal that still opens an
 empty Terminal window. `conhost.exe --headless <exe> ...` opens none.
+
+## Memory guard
+
+`tools/memory-guard.ps1` is a resident loop (Windows PowerShell, about 70 MB, high priority). Every 2 s it reads free RAM
+and free commit. Below 10 GB RAM or 6 GB commit it kills the one largest process (private memory) that is on `killNames`
+(python, node, shells, ffmpeg, Altirra ...), uses at least 6 GB and runs in the same session, and repeats while memory
+stays low. Names not on the list and command lines matching `protectCommandLineRegex` are never touched; if nothing
+qualifies it logs the largest processes. Limits and lists live in `tools/memory-guard.config.json`; after a change run
+`tools/register-memory-guard.ps1` again. Log: `%LOCALAPPDATA%\my-win-kit\memory-guard.log`.
+
+The task "my-win-kit - memory guard" starts it at logon and every 5 min if it is gone; a mutex keeps it to one instance.
+`-DryRun` and `-MaxPolls n` are for tests. Script-folder defaults are set in the body, not in `param()`: Windows
+PowerShell 5.1 leaves `$PSScriptRoot` empty there under `-File`.
 
 ## Tests and CI
 

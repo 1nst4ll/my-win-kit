@@ -1,12 +1,13 @@
 # Status: where the kit is
 
 > **Owns:** every volatile fact (counts, dates, last merge, open bugs, what's next). Other docs link here.
-> _Last updated: 2026-12-07._
+> _Last updated: 2026-12-21._
 
 ## ▶ Resume here (current focus)
 
 _A new session can start from this line, no handover needed._
 
+- **2026-12-21 (memory guard, on main since 2026-12-22, no KitVersion bump):** `tools/memory-guard.ps1` + config + `register-memory-guard.ps1`, installed and running on the Lenovo. See architecture.md "Memory guard". Open: `tools/reap-orphans.ps1` fails under Windows PowerShell 5.1 with `-File` (`$PSScriptRoot` in a parameter default); its task uses pwsh, where it works.
 - **2026-12-07 (branch `terminal-machine-override`, v2.8.9, NOT merged, waiting for Daniel's go):** per-machine Windows Terminal layout via `machines` in `config/terminal.json` (hardware hash match; first entry = Daniel's Lenovo 21SR007EUS: Agent Julia + Agent Bernard on top, default Agent Julia). Tests green (lint 5.1 + 7, test-core, smoke-tui; test-config passes with a clean `PSModulePath`, see Open item 2). Dry run on a copy of this PC's real settings.json: nothing to change. Merging to `main` reaches every PC.
 - **2026-12-05 (orphan reaper, uncommitted, no KitVersion bump):** new `tools/reap-orphans.ps1` + `tools/reaper.config.json` + `tools/register-reaper.ps1`. Task "my-win-kit - orphan reaper" (daily 04:30 + at logon, hidden) and a Claude Code `SessionEnd` hook in `~/.claude/settings.json` (`schtasks /run`) run it with `-Apply`. Tested dry run + real kill of a dummy `nohup python -m http.server`. See architecture.md "Orphan reaper". Not yet through CI lint on a branch.
 - **Kit v2.8.8 is live (2026-12-02):** Merged `fix/cli-updates` into `main` with Daniel's go ("merge and close the session"); all lint and test suites green on PowerShell 7 and 5.1. Fixed all CLI update bugs from `docs/research/cli-tool-updates-2026-12-02.md`: added `NoAdmin: true` to Antigravity CLI (57), Hermes CLI (56), and KiloCode CLI (47) + `Invoke-KitChild` headless/same-account fallback; changed Hermes to `hermes update --yes` + `ScriptArgs: "-NonInteractive"` + 600 s timeouts on CLI/script/npm runs; hardened `script` (`$global:LASTEXITCODE` propagation, `Test-KitPackagePresent` check, unreadable version -> `done`, full-output SAC check) and `npm` (`@latest`, version diff, `Get-KitFailLine`, SAC check); skipped SAC-blocked `Unsigned` tools in Update everything / `/auto` (no permanent exit `2`); added `Detect: "claude"` (46) to match loader detection; switched installed `winget`/`msstore` updates to `winget upgrade` (with install fallback on unmatched ARP/Appx). See CHANGELOG.

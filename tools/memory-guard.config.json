@@ -1,0 +1,10 @@
+{
+  "_comment": "Rules for tools/memory-guard.ps1. Names without .exe, case-insensitive; protectCommandLineRegex always wins.",
+  "pollSeconds": 2,
+  "minFreeRamGB": 10,
+  "minFreeCommitGB": 6,
+  "minProcessGB": 6,
+  "killNames": ["python", "pythonw", "node", "bun", "deno", "ruby", "java", "pwsh", "powershell", "bash", "ffmpeg", "Altirra*", "AltirraBridge*", "mads"],
+  "protectCommandLineRegex": ["scripts[/\\\\]voice[/\\\\]", "voice_daemon", "memory-guard"],
+  "logMaxKB": 256
+}
